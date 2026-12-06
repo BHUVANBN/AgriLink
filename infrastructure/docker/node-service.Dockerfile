@@ -9,9 +9,13 @@ ARG NODE_IMAGE=node:20-bookworm-slim
 FROM ${NODE_IMAGE} AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && corepack enable && corepack prepare pnpm@9.15.0 --activate
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /repo
+# Use exactly the pnpm that package.json's "packageManager" names. A different
+# pinned version here made corepack download pnpm again after `COPY . .`,
+# breaking the offline install (and the build) whenever the registry was unreachable.
+COPY package.json ./
+RUN corepack enable && corepack install
 
 # ── Fetch deps using only the lockfile (cached until the lockfile changes) ──
 FROM base AS fetch

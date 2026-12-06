@@ -3,8 +3,10 @@
 #   docker build -f apps/web/Dockerfile --build-arg NEXT_PUBLIC_API_URL=https://api.example.com .
 FROM node:20-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true NEXT_TELEMETRY_DISABLED=1
-RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /repo
+# Exactly the pnpm named in package.json's "packageManager" (see node-service.Dockerfile)
+COPY package.json ./
+RUN corepack enable && corepack install
 
 FROM base AS build
 COPY pnpm-lock.yaml ./
