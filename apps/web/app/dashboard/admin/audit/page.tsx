@@ -31,6 +31,7 @@ const ACTION_ICONS: Record<string, any> = {
 
 export default function AuditLogsPage() {
   const [page, setPage] = useState(1);
+  const [openId, setOpenId] = useState<string | null>(null);
   const { data, isLoading } = useSWR(`${API}/auth/admin/audit?page=${page}&limit=20`, fetcher);
 
   return (
@@ -75,7 +76,7 @@ export default function AuditLogsPage() {
                   key={log.id} 
                   initial={{ opacity: 0 }} 
                   animate={{ opacity: 1 }}
-                  className="p-8 flex flex-col lg:flex-row lg:items-center gap-8 group hover:bg-slate-50/50 transition-all"
+                  className="p-8 flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-8 group hover:bg-slate-50/50 transition-all"
                 >
                   <div className="lg:w-64 shrink-0 flex items-center gap-4">
                      <div className={`w-12 h-12 rounded-2xl ${Action.bg} flex items-center justify-center ${Action.color}`}>
@@ -113,10 +114,22 @@ export default function AuditLogsPage() {
                         <Clock className="w-4 h-4" />
                         <span className="text-[10px] font-bold uppercase">{new Date(log.createdAt).toLocaleString()}</span>
                      </div>
-                     <button className="w-8 h-8 rounded-full bg-white border border-slate-100 flex items-center justify-center text-slate-300 opacity-0 group-hover:opacity-100 group-hover:text-slate-900 transition-all">
+                     <button
+                       onClick={() => setOpenId(openId === log.id ? null : log.id)}
+                       aria-expanded={openId === log.id}
+                       aria-label="Show details"
+                       className={`w-8 h-8 rounded-full bg-white border border-slate-100 flex items-center justify-center transition-all ${openId === log.id ? 'text-slate-900 rotate-90' : 'text-slate-300 group-hover:text-slate-900'}`}
+                     >
                         <ChevronRight className="w-4 h-4" />
                      </button>
                   </div>
+                  {openId === log.id && (
+                    <div className="lg:basis-full w-full text-xs bg-slate-50 rounded-2xl p-4 border border-slate-100">
+                      <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Details</p>
+                      <pre className="whitespace-pre-wrap break-all font-mono text-[11px] text-slate-700">{log.metadata ? JSON.stringify(log.metadata, null, 2) : 'No extra details recorded.'}</pre>
+                      {log.ipAddress && <p className="mt-2 text-[10px] text-slate-500">IP: {log.ipAddress}</p>}
+                    </div>
+                  )}
                 </motion.div>
               );
             })

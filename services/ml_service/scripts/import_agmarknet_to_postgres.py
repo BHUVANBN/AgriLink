@@ -1,93 +1,94 @@
-import os
-import json
+"""
+One-time seed of agmarknet_historical from the bundled history
+(data/full_agmarknet_data_with_ids.json, Karnataka 2022–2026, monthly,
+district level). Safe to re-run: existing rows are left alone.
+
+    python -I services/ml_service/scripts/import_agmarknet_to_postgres.py
+
+Daily prices after that come from mandi_feed.py (scheduled in the service).
+"""
 import asyncio
+import json
+import os
 import sys
-from dotenv import load_dotenv
+from datetime import datetime
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-load_dotenv(os.path.join(os.path.dirname(__file__), '../../.env'))
+ML_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ML_DIR)
 
-import asyncpg
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(os.path.join(ML_DIR, "../../.env"))
+
+import db  # noqa: E402
+
+DATA_FILE = os.path.join(ML_DIR, "data", "full_agmarknet_data_with_ids.json")
+BATCH = 2000
+
+
+def _num(v, cast=float, default=None):
+    try:
+        return cast(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def to_row(p: dict):
+    try:
+        rep_date = datetime.strptime(p["rep_date"], "%d-%m-%Y").date()
+    except (KeyError, ValueError):
+        return None
+    price = _num(p.get("model_price_wt"))
+    cmdt_id = _num(p.get("commodity_id"), int)
+    district_id = _num(p.get("district_id"), int)
+    if not price or price <= 0 or cmdt_id is None or district_id is None:
+        return None
+    return (
+        rep_date,
+        p.get("cmdt_name") or p.get("commodity"),
+        cmdt_id,
+        p.get("market_name") or p.get("market"),
+        _num(p.get("market_id"), int, 0),  # 0 = district-level figure
+        p.get("district_name") or p.get("district"),
+        district_id,
+        _num(p.get("group_id"), int),
+        price,
+        _num(p.get("cumm_arr") or p.get("arrival_wt")),
+    )
+
 
 async def import_data():
-    db_url = os.getenv("DATABASE_URL_ML")
-    if not db_url:
-        print("Required DATABASE_URL_ML not found.")
-        return
+    if not (os.getenv("DATABASE_URL_ML") or os.getenv("DATABASE_URL")):
+        sys.exit("DATABASE_URL_ML is not set")
+    if not os.path.exists(DATA_FILE):
+        sys.exit(f"Data file not found: {DATA_FILE}")
 
-    pool = await asyncpg.create_pool(db_url)
-    
-    # Initialize schema
-    async with pool.acquire() as conn:
-        await conn.execute('''
-            CREATE TABLE IF NOT EXISTS agmarknet_historical (
-                id SERIAL PRIMARY KEY,
-                rep_date DATE NOT NULL,
-                cmdt_name VARCHAR,
-                cmdt_id INT,
-                market_name VARCHAR,
-                market_id INT,
-                district_name VARCHAR,
-                district_id INT,
-                group_id INT,
-                state_id INT DEFAULT 16,
-                modal_price FLOAT,
-                arrival_qty FLOAT,
-                UNIQUE(rep_date, cmdt_id, market_id)
-            );
-        ''')
-        print("Schema verified.")
-    
-    file_path = os.path.join(os.path.dirname(__file__), '../data/full_agmarknet_data_with_ids.json')
-    if not os.path.exists(file_path):
-        print(f"Data file not found at {file_path}")
-        return
-        
-    with open(file_path, 'r') as f:
+    await db.init_db()  # creates the table and its unique index
+    pool = db.get_pool()
+
+    with open(DATA_FILE) as f:
         data = json.load(f)
-        
-    print(f"Loaded {len(data)} records. Preparing insertion.")
+    rows = [r for r in map(to_row, data) if r]
+    print(f"Loaded {len(data)} records, {len(rows)} usable. Inserting…")
 
-    inserted = 0
-    skipped = 0
-    
     async with pool.acquire() as conn:
-        for p in data:
-            try:
-                # data.json rep_date might be DD-MM-YYYY, Postgres expects YYYY-MM-DD for casting or string standard
-                dt_parts = p.get('rep_date', '01-01-2000').split('-')
-                if len(dt_parts) == 3:
-                     pg_date = f"{dt_parts[2]}-{dt_parts[1]}-{dt_parts[0]}"
-                else: 
-                     pg_date = p.get('rep_date')
+        for i in range(0, len(rows), BATCH):
+            await conn.executemany(
+                """
+                INSERT INTO agmarknet_historical (
+                    rep_date, cmdt_name, cmdt_id, market_name, market_id,
+                    district_name, district_id, group_id, modal_price, arrival_qty
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                ON CONFLICT (rep_date, cmdt_id, district_id, market_id) DO NOTHING
+                """,
+                rows[i:i + BATCH],
+            )
+            print(f"  {min(i + BATCH, len(rows))}/{len(rows)}")
+        total = await conn.fetchval("SELECT COUNT(*) FROM agmarknet_historical")
+    print(f"Done. agmarknet_historical now has {total} rows.")
+    await db.close_db()
 
-                await conn.execute('''
-                    INSERT INTO agmarknet_historical (
-                        rep_date, cmdt_name, cmdt_id, market_name, market_id,
-                        district_name, district_id, group_id, modal_price, arrival_qty
-                    )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                    ON CONFLICT(rep_date, cmdt_id, market_id) DO NOTHING
-                ''', 
-                pg_date,
-                p.get('commodity'), 
-                int(p.get('commodity_id', 0)), 
-                p.get('market'), 
-                int(p.get('market_id', 0)),
-                p.get('district'), 
-                int(p.get('district_id', 0)), 
-                int(p.get('group_id', 0)), 
-                float(p.get('model_price_wt') or 0), 
-                float(p.get('arrival_wt') or 0))
-                
-                inserted += 1
-            except Exception as e:
-                skipped += 1
-                # print(f"Error skipping: {e}")
-                pass
-                
-    print(f"Migrated JSON data to PostgreSQL. Inserted: {inserted}. Skipped/Dupes: {skipped}")
-    await pool.close()
 
 if __name__ == "__main__":
     asyncio.run(import_data())

@@ -12,6 +12,17 @@ const CreateReviewSchema = z.object({
   body: z.string().trim().min(10).max(1000),
 });
 
+const ReplySchema = z.object({ reply: z.string().trim().min(2).max(1000) });
+
+/** True if the caller is the supplier being reviewed (supplier profile IDs differ from user IDs). */
+async function isReviewedSupplier(prisma: any, review: { supplierId: string }, userId: string) {
+  const owns = await prisma.order.findFirst({
+    where: { supplierId: review.supplierId, supplierUserId: userId },
+    select: { id: true },
+  });
+  return !!owns;
+}
+
 const FlagReviewSchema = z.object({
   isFlagged: z.boolean(),
   flagReason: z.string().max(300).optional(),
@@ -49,7 +60,7 @@ export async function reviewRoutes(fastify: FastifyInstance) {
       where,
       orderBy: { createdAt: 'desc' },
       take: Math.min(Number(limit) || 50, 200),
-      select: { id: true, productId: true, supplierId: true, rating: true, title: true, body: true, isVerified: true, createdAt: true },
+      select: { id: true, productId: true, supplierId: true, rating: true, title: true, body: true, isVerified: true, supplierReply: true, supplierRepliedAt: true, createdAt: true },
     });
     return reply.send({ success: true, data: reviews });
   });
@@ -121,14 +132,7 @@ export async function reviewRoutes(fastify: FastifyInstance) {
     if (!review) return reply.status(404).send({ success: false, error: 'Review not found' });
 
     let allowed = role === 'admin' || review.farmerId === userId;
-    if (!allowed && role === 'supplier') {
-      // Supplier profile IDs differ from user IDs — resolve via an order we know is theirs
-      const owns = await prisma.order.findFirst({
-        where: { supplierId: review.supplierId, supplierUserId: userId },
-        select: { id: true },
-      });
-      allowed = !!owns;
-    }
+    if (!allowed && role === 'supplier') allowed = await isReviewedSupplier(prisma, review, userId);
     // Only admins can un-flag (otherwise a supplier could hide and restore at will)
     if (!allowed || (!result.data.isFlagged && role !== 'admin')) {
       return reply.status(403).send({ success: false, error: 'Access denied' });
@@ -139,6 +143,33 @@ export async function reviewRoutes(fastify: FastifyInstance) {
       data: { isFlagged: result.data.isFlagged, flagReason: result.data.flagReason ?? null },
     });
     await publishProductRating(prisma, review.productId);
+    return reply.send({ success: true, data: updated });
+  });
+
+  // Supplier (or admin): POST /marketplace/reviews/:id/reply — public response, editable
+  fastify.post('/:id/reply', { preHandler: [auth], config: { rateLimit: { max: 20, timeWindow: '1m' } } }, async (req: FastifyRequest, reply: FastifyReply) => {
+    const { id } = req.params as { id: string };
+    const { sub: userId, role } = (req as any).user;
+
+    const result = ReplySchema.safeParse(req.body);
+    if (!result.success) return reply.status(400).send({ success: false, error: 'Reply must be 2–1000 characters' });
+
+    const review = await prisma.review.findUnique({ where: { id } });
+    if (!review) return reply.status(404).send({ success: false, error: 'Review not found' });
+    const allowed = role === 'admin' || (role === 'supplier' && (await isReviewedSupplier(prisma, review, userId)));
+    if (!allowed) return reply.status(403).send({ success: false, error: 'Access denied' });
+
+    const updated = await prisma.review.update({
+      where: { id },
+      data: { supplierReply: result.data.reply, supplierRepliedAt: new Date() },
+    });
+    await publishEvent('notification.send', {
+      userId: review.farmerId,
+      channels: ['web'],
+      subject: 'The supplier replied to your review',
+      body: result.data.reply.slice(0, 300),
+      data: { reviewId: review.id, productId: review.productId },
+    });
     return reply.send({ success: true, data: updated });
   });
 

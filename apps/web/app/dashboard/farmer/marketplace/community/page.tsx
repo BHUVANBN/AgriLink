@@ -142,16 +142,18 @@ export default function CommunityBuyingPage() {
           <p className="text-text-muted text-lg leading-relaxed mb-8">
             Pool orders with neighboring farmers to unlock deep discounts on premium agri-inputs. When the target is met, everyone wins.
           </p>
-          <div className="flex items-center gap-6">
-             <div className="flex -space-x-3">
-                {[1,2,3,4].map(i => (
-                  <div key={i} className="w-10 h-10 rounded-full border-2 border-white bg-slate-200 overflow-hidden">
-                    <img src={`https://i.pravatar.cc/100?img=${i+10}`} alt="Farmer" />
-                  </div>
-                ))}
-             </div>
-             <p className="text-xs font-bold text-text-dark">840+ Farmers saved ₹12.4L last month</p>
-          </div>
+          {deals.length > 0 && (() => {
+            const farmers = deals.reduce((n, d) => n + (d._count?.participants ?? 0), 0);
+            const maxSaving = Math.max(0, ...deals.map((d) =>
+              d.originalPricePaise > 0 ? Math.round((1 - d.dealPricePaise / d.originalPricePaise) * 100) : 0));
+            return (
+              <p className="text-xs font-bold text-text-dark">
+                {deals.length} open group {deals.length === 1 ? 'deal' : 'deals'}
+                {farmers > 0 ? ` · ${farmers} ${farmers === 1 ? 'pledge' : 'pledges'} so far` : ''}
+                {maxSaving > 0 ? ` · save up to ${maxSaving}%` : ''}
+              </p>
+            );
+          })()}
         </div>
         <Users className="absolute top-1/2 right-12 -translate-y-1/2 w-64 h-64 text-brand-green/5 -rotate-12" />
       </section>

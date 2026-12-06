@@ -356,7 +356,8 @@ await fastify.register(async (app) => {
       return reply.status(404).send({ success: false, error: 'Supplier node not found' });
     }
 
-    return reply.send({ success: true, data: supplier });
+    // Documents are private: return short-lived signed links, never raw refs
+    return reply.send({ success: true, data: presentProfile(supplier) });
   });
 
   // ─ Public Product Catalog (no auth required) ─────────────

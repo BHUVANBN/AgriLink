@@ -6,7 +6,7 @@ import { motion } from 'framer-motion';
 import {
   Leaf, BarChart3, FileCheck, ShoppingBag, 
   MapPin, TrendingUp, TrendingDown, ChevronRight, Upload,
-  AlertTriangle, Clock, Activity, CloudRain, Sprout, ArrowRight, Maximize2
+  AlertTriangle, Clock, Activity, CloudRain, ArrowRight, Maximize2
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -112,27 +112,6 @@ function PriceCard({ crop, price, trend, unit }: any) {
       <div className="flex items-baseline gap-1">
         <span className="text-lg font-bold text-text-dark">₹{price?.toLocaleString('en-IN')}</span>
         <span className="text-[10px] font-bold text-text-muted uppercase">/{unit}</span>
-      </div>
-    </div>
-  );
-}
-
-function AIInsightCard() {
-  return (
-    <div className="p-1 rounded-3xl bg-gradient-to-br from-brand-green/20 via-brand-orange/10 to-brand-green/5">
-      <div className="bg-white/80 backdrop-blur-md rounded-[22px] p-8 h-full border border-white/40">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-brand-green flex items-center justify-center">
-            <Sprout className="w-5 h-5 text-white" />
-          </div>
-          <h3 className="text-xl font-bold text-text-dark font-serif">AgriLink Insights</h3>
-        </div>
-        <p className="text-text-muted text-sm leading-relaxed mb-8 font-medium">
-          Based on recent soil moisture (18%) and upcoming rain forecasts, we recommend planting Ragi between March 28-30.
-        </p>
-        <button className="flex items-center gap-2 text-sm font-bold text-brand-orange hover:text-brand-orange/80 transition-colors group">
-          View Soil Analysis <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-all" />
-        </button>
       </div>
     </div>
   );

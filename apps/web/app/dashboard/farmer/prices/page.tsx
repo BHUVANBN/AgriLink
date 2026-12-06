@@ -6,7 +6,6 @@ import { TrendingUp, BarChart3, Search, AlertTriangle, Database } from 'lucide-r
 import toast from 'react-hot-toast';
 import FarmerSidebar from '@/components/FarmerSidebar';
 import masterData from '@/data/agmarknet-master.json';
-import { forecastPrices } from '@/lib/forecast';
 import { useRequireAuth } from '@/hooks/useRequireAuth';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 
@@ -27,77 +26,35 @@ export default function CropPricesPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const recordsPerPage = 5;
 
-  // Direct Agmarknet API fetch
-  async function fetchAgmarknetDirect() {
+  // Price history comes from our ML service (refreshed daily from data.gov.in);
+  // the forecast is computed server-side on monthly averages.
+  async function fetchPriceHistory() {
     if (!selectedCommodityId || !selectedDistrictId) {
-      return toast.error("Please select commodity and district.");
+      return toast.error('Please select commodity and district.');
     }
 
     setPredicting(true);
-    
     try {
-      // Calculate dates: exactly 3 years back to current date
-      const currentDate = new Date();
-      const threeYearsBack = new Date(currentDate);
-      threeYearsBack.setFullYear(currentDate.getFullYear() - 3);
-      
-      const from_date = threeYearsBack.toISOString().split('T')[0];
-      const to_date = currentDate.toISOString().split('T')[0];
-      
-      console.log('Fetching data from', from_date, 'to', to_date);
-      
-      const url = `https://api.agmarknet.gov.in/v1/all-type-report/all-type-report?type=3&from_date=${from_date}&to_date=${to_date}&msp=0&period=month&group=%5B1%5D&commodity=%5B${selectedCommodityId}%5D&state=%5B16%5D&district=%5B${selectedDistrictId}%5D&market=%5B%5D&page=1&options=2&limit=50`;
-      
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-        }
-      });
-      
-      const data = await response.json();
-      
-      console.log('Direct Agmarknet Response:', data);
-      
-      if (data.success && data.rows && data.rows.length > 0) {
-        toast.success(`Fetched ${data.rows.length} records directly from Agmarknet`);
-        
-        // Deterministic damped-trend forecast on monthly averages (oldest → newest)
-        const monthly = new Map<string, number[]>();
-        for (const row of data.rows) {
-          const price = parseFloat(row.model_price_wt);
-          if (!Number.isFinite(price) || price <= 0) continue;
-          const d = new Date(row.rep_date);
-          const key = Number.isNaN(d.getTime()) ? String(row.rep_date) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          if (!monthly.has(key)) monthly.set(key, []);
-          monthly.get(key)!.push(price);
-        }
-        const series = [...monthly.entries()]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([, ps]) => ps.reduce((x, y) => x + y, 0) / ps.length);
+      const params = new URLSearchParams({ commodity_id: selectedCommodityId, district_id: selectedDistrictId });
+      if (selectedMarketId) params.set('market_id', selectedMarketId);
+      const response = await fetch(`${API}/ml/predict/history?${params}`, { credentials: 'include' });
+      const data = await response.json().catch(() => ({}));
 
-        const forecast = forecastPrices(series, 4).map((f) => ({
-          month: new Date(new Date().getFullYear(), new Date().getMonth() + f.step, 1)
-            .toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-          predictedPrice: f.predictedPrice,
-          minPrice: f.minPrice,
-          maxPrice: f.maxPrice,
-        }));
-
+      if (response.ok && data.success && data.historicalData?.length) {
         setPrediction({
-          historicalData: data.rows,
-          forecast,
-          basePrice: Math.round(series[series.length - 1] ?? 0),
+          historicalData: data.historicalData,
+          forecast: data.forecast ?? [],
+          basePrice: Math.round(data.basePrice ?? 0),
+          lastUpdated: data.lastUpdated,
           showTable: true,
         });
-
-        setCurrentPage(1); // Reset to first page when new data is loaded
+        setCurrentPage(1);
       } else {
-        console.log('No data found in direct response');
-        toast.error("No data found for this selection");
+        setPrediction(null);
+        toast.error(data.error ?? data.detail ?? 'No price data for this selection');
       }
-    } catch (err: any) {
-      console.error('Direct fetch error:', err);
-      toast.error(err.message);
+    } catch {
+      toast.error('Could not load prices — please try again');
     } finally {
       setPredicting(false);
     }
@@ -116,7 +73,7 @@ export default function CropPricesPage() {
                 <TrendingUp className="w-5 h-5 text-emerald-400" />
                 <h2 className="text-3xl font-black">Market AI</h2>
               </div>
-              <p className="text-text-muted text-sm">Hyper-local AI price forecasting using 5+ years of Agmarknet historical data</p>
+              <p className="text-text-muted text-sm">Monthly mandi prices for Karnataka markets (Agmarknet / data.gov.in) with a 4-month forecast</p>
             </div>
 
             {/* Selection Engine */}
@@ -189,14 +146,14 @@ export default function CropPricesPage() {
                 <div className="space-y-2">
                   <label className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest pl-1">&nbsp;</label>
                   <button 
-                    onClick={fetchAgmarknetDirect} 
+                    onClick={fetchPriceHistory} 
                     disabled={predicting || !selectedCommodityId || !selectedDistrictId} 
                     className="w-full btn-primary h-12 text-sm uppercase tracking-wider font-bold flex items-center justify-center gap-2 shadow-xl shadow-emerald-500/20"
                   >
                     {predicting ? (
                       <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     ) : <Database className="w-4 h-4" />}
-                    {predicting ? 'Fetching...' : 'Fetch Data'}
+                    {predicting ? 'Loading…' : 'Show prices'}
                   </button>
                 </div>
               </div>
@@ -211,9 +168,11 @@ export default function CropPricesPage() {
                     <div className="mb-6">
                       <h3 className="text-xl font-bold flex items-center gap-2">
                         <BarChart3 className="w-5 h-5 text-emerald-500" />
-                        Historical Price Data (Last 3 Years)
+                        Monthly Average Prices (Last 3 Years)
                       </h3>
-                      <p className="text-sm text-text-muted mt-1">Agmarknet government data</p>
+                      <p className="text-sm text-text-muted mt-1">
+                        Agmarknet / data.gov.in mandi reports{prediction.lastUpdated ? ` · latest report ${new Date(prediction.lastUpdated).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}
+                      </p>
                     </div>
                     
                     <div className="overflow-x-auto">

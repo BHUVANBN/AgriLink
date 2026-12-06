@@ -52,6 +52,7 @@ if (!PRIVATE_KEY || !/^0x[0-9a-fA-F]{64}$/.test(PRIVATE_KEY)) {
   throw new Error('BLOCKCHAIN_ADMIN_PRIVATE_KEY must be a 0x-prefixed 32-byte hex key');
 }
 
+const EXPLORER = (CHAIN.blockExplorers?.default.url ?? '').replace(/\/$/, '') || null;
 const STATUS = ['Draft', 'PendingSignature', 'Active', 'Expired', 'Revoked'] as const;
 
 // ── Clients ───────────────────────────────────────────────────
@@ -219,6 +220,7 @@ function shapeAgreement(v: any) {
     endTimestamp: Number(v.endTimestamp),
     documentCid: v.documentCid,
     documentUrl: `${PINATA_GATEWAY}/ipfs/${v.documentCid}`,
+    contractUrl: EXPLORER && CONTRACT_ADDRESS ? `${EXPLORER}/address/${CONTRACT_ADDRESS}` : null,
     status: Number(v.status),
     statusLabel: STATUS[Number(v.status)] ?? 'Unknown',
     signatureCount,
@@ -230,6 +232,75 @@ function shapeAgreement(v: any) {
 async function readAgreement(id: Hex) {
   const v = await publicClient.readContract({ address: CONTRACT_ADDRESS!, abi, functionName: 'getAgreement', args: [id] });
   return shapeAgreement(v);
+}
+
+// ── Agreement document + transaction history ──────────────────
+
+const MAX_DOC_BYTES = 64 * 1024;
+
+/** Fetches the agreement text pinned on IPFS (what both parties sign). */
+async function fetchDocument(cid: string): Promise<string> {
+  if (!/^[A-Za-z0-9]{20,100}$/.test(cid)) throw Object.assign(new Error('Invalid document id'), { statusCode: 400 });
+  const res = await fetch(`${PINATA_GATEWAY}/ipfs/${cid}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw Object.assign(new Error(`IPFS gateway responded ${res.status}`), { statusCode: 502 });
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_DOC_BYTES) throw Object.assign(new Error('Agreement document too large'), { statusCode: 502 });
+  return buf.toString('utf8');
+}
+
+type ChainEvent = 'AgreementCreated' | 'AgreementSigned' | 'AgreementRevoked';
+interface AgreementTx { event: ChainEvent; txHash: Hex; blockNumber: string; url: string | null }
+
+const txCache = new Map<string, { at: number; txs: AgreementTx[] }>();
+
+/**
+ * The service keeps no database, so transactions are found from contract
+ * events. To stay within free public-RPC log-range limits we estimate the
+ * block for each on-chain timestamp and search a window around it.
+ */
+async function findAgreementTxs(a: ReturnType<typeof shapeAgreement>): Promise<AgreementTx[]> {
+  const key = `${a.agreementId}:${a.status}:${a.updatedAt}`;
+  const hit = txCache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.txs;
+
+  const latest = await publicClient.getBlock();
+  const sampleGap = 10_000n;
+  const older = await publicClient.getBlock({ blockNumber: latest.number > sampleGap ? latest.number - sampleGap : 0n });
+  const span = Number(latest.number - older.number) || 1;
+  const secsPerBlock = Math.max(0.1, Number(latest.timestamp - older.timestamp) / span);
+  const WINDOW = 2_500n;
+
+  const search = async (eventName: ChainEvent, ts: number): Promise<AgreementTx[]> => {
+    if (!ts) return [];
+    const back = BigInt(Math.max(0, Math.round((Number(latest.timestamp) - ts) / secsPerBlock)));
+    const est = latest.number > back ? latest.number - back : 0n;
+    const fromBlock = est > WINDOW ? est - WINDOW : 0n;
+    const toBlock = est + WINDOW < latest.number ? est + WINDOW : latest.number;
+    const logs = await publicClient.getContractEvents({
+      address: CONTRACT_ADDRESS!, abi, eventName, args: { agreementId: a.agreementId } as any, fromBlock, toBlock,
+    });
+    return logs.map((l: any) => ({
+      event: eventName,
+      txHash: l.transactionHash as Hex,
+      blockNumber: String(l.blockNumber),
+      url: EXPLORER ? `${EXPLORER}/tx/${l.transactionHash}` : null,
+    }));
+  };
+
+  const found = (await Promise.allSettled([
+    search('AgreementCreated', a.createdAt),
+    search('AgreementSigned', a.farmer1SignedAt),
+    search('AgreementSigned', a.farmer2SignedAt),
+    a.status === 4 ? search('AgreementRevoked', a.updatedAt) : Promise.resolve([]),
+  ])).flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+
+  const seen = new Set<string>();
+  const txs = found
+    .filter((t) => (seen.has(`${t.event}:${t.txHash}`) ? false : (seen.add(`${t.event}:${t.txHash}`), true)))
+    .sort((x, y) => Number(BigInt(x.blockNumber) - BigInt(y.blockNumber)));
+  txCache.set(key, { at: Date.now(), txs });
+  if (txCache.size > 500) txCache.delete(txCache.keys().next().value!);
+  return txs;
 }
 
 // ── Schemas ───────────────────────────────────────────────────
@@ -484,6 +555,42 @@ async function start() {
       return reply.send({ success: true, data: { agreements: await listFor(userId) } });
     } catch (err: any) {
       return reply.status(502).send({ success: false, error: chainError(err) });
+    }
+  });
+
+  const loadForParty = async (req: any, reply: any) => {
+    const id = AgreementId.safeParse(req.params.id);
+    if (!id.success) { reply.status(400).send({ success: false, error: 'Invalid agreement id' }); return null; }
+    try {
+      const agreement = await readAgreement(id.data as Hex);
+      if (req.user.role !== 'admin' && ![agreement.farmer1UserId, agreement.farmer2UserId].includes(req.user.sub)) {
+        reply.status(404).send({ success: false, error: 'Agreement not found' });
+        return null;
+      }
+      return agreement;
+    } catch (err: any) {
+      reply.status(404).send({ success: false, error: chainError(err) });
+      return null;
+    }
+  };
+
+  // GET /blockchain/agreements/:id/document — the exact text pinned on IPFS
+  fastify.get('/blockchain/agreements/:id/document', { preHandler: [auth, requireContract] }, async (req: any, reply) => {
+    const agreement = await loadForParty(req, reply);
+    if (!agreement) return reply;
+    const text = await fetchDocument(agreement.documentCid);
+    return reply.send({ success: true, data: { cid: agreement.documentCid, documentUrl: agreement.documentUrl, text } });
+  });
+
+  // GET /blockchain/agreements/:id/transactions — on-chain proof (create / sign / revoke)
+  fastify.get('/blockchain/agreements/:id/transactions', { preHandler: [auth, requireContract] }, async (req: any, reply) => {
+    const agreement = await loadForParty(req, reply);
+    if (!agreement) return reply;
+    try {
+      return reply.send({ success: true, data: { contractUrl: agreement.contractUrl, transactions: await findAgreementTxs(agreement) } });
+    } catch (err: any) {
+      fastify.log.warn({ err: err?.message }, 'transaction lookup failed');
+      return reply.send({ success: true, data: { contractUrl: agreement.contractUrl, transactions: [] } });
     }
   });
 

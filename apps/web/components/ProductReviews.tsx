@@ -74,6 +74,12 @@ export default function ProductReviews({ productId, tone = 'light' }: { productI
                 </div>
                 <p className={`font-bold ${heading}`}>{r.title}</p>
                 <p className={`text-sm leading-relaxed ${muted}`}>{r.body}</p>
+                {r.supplierReply && (
+                  <div className="mt-2 pl-4 border-l-2 border-brand-green/40">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-brand-green mb-1">Supplier reply</p>
+                    <p className={`text-sm leading-relaxed ${muted}`}>{r.supplierReply}</p>
+                  </div>
+                )}
                 {r.isVerified && (
                   <p className="text-[10px] font-black uppercase tracking-widest text-brand-green flex items-center gap-1">
                     <BadgeCheck className="w-3.5 h-3.5" /> Verified purchase

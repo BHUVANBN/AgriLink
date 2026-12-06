@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 import useSWR from 'swr';
 import { 
@@ -21,7 +22,11 @@ const fetcher = (url: string) => fetch(url, { credentials: 'include' }).then(r =
 export default function InventoryLogsPage() {
   const { data: logs, isLoading } = useSWR(`${API}/supplier/inventory/logs`, fetcher);
 
-  const logList: any[] = logs ?? [];
+  const [filter, setFilter] = useState<'all' | 'in' | 'out' | string>('all');
+  const allLogs: any[] = logs ?? [];
+  const reasons = [...new Set(allLogs.map((l) => l.reason).filter(Boolean))] as string[];
+  const logList = allLogs.filter((l) =>
+    filter === 'all' ? true : filter === 'in' ? l.change > 0 : filter === 'out' ? l.change < 0 : l.reason === filter);
 
   return (
     <div className="min-h-screen bg-brand-bg font-sans">
@@ -40,9 +45,15 @@ export default function InventoryLogsPage() {
               <p className="text-text-muted text-[10px] font-black uppercase tracking-widest mt-1 italic italic">Every asset fluctuation recorded on the ledger</p>
             </div>
             <div className="flex items-center gap-3">
-               <button className="p-3 bg-white border border-[#eae6de] rounded-xl text-text-muted hover:text-text-dark shadow-sm">
+               <label className="flex items-center gap-2 px-3 py-2 bg-white border border-[#eae6de] rounded-xl text-text-muted shadow-sm text-xs font-bold">
                   <Filter className="w-4 h-4" />
-               </button>
+                  <select aria-label="Filter stock changes" value={filter} onChange={(e) => setFilter(e.target.value)} className="bg-transparent outline-none">
+                    <option value="all">All changes</option>
+                    <option value="in">Stock added</option>
+                    <option value="out">Stock removed</option>
+                    {reasons.map((r) => <option key={r} value={r}>Reason: {r}</option>)}
+                  </select>
+               </label>
             </div>
           </div>
 
@@ -54,7 +65,7 @@ export default function InventoryLogsPage() {
             <div className="bg-white border border-[#eae6de] rounded-[2rem] p-24 text-center">
                <History className="w-12 h-12 text-slate-200 mx-auto mb-6" />
                <h3 className="text-text-dark font-black text-lg uppercase italic">No Logs Found</h3>
-               <p className="text-text-muted text-xs mt-2 italic">Activity history will appear as soon as stock is adjusted</p>
+               <p className="text-text-muted text-xs mt-2 italic">{allLogs.length ? 'No changes match this filter' : 'Activity history will appear as soon as stock is adjusted'}</p>
             </div>
           ) : (
             <div className="bg-white border border-[#eae6de] rounded-[2rem] overflow-hidden shadow-soft">

@@ -1,5 +1,6 @@
 'use client';
 
+import ResendOtpButton from '@/components/ResendOtpButton';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -231,9 +232,7 @@ export default function RegisterSupplier() {
                 </button>
 
                 <div className="text-center pt-2">
-                  <button type="button" className="text-text-muted text-xs hover:text-text-dark transition-colors">
-                    Didn't receive code? Resend
-                  </button>
+                  <ResendOtpButton userId={userId} />
                 </div>
               </form>
             </>

@@ -8,6 +8,9 @@ import { CreditCard, MapPin, Phone, User, ArrowLeft, ShieldCheck, CheckCircle2, 
 import { motion } from 'framer-motion';
 import { getCart, CartItem } from '@/lib/marketplace/cart';
 import { loadRazorpay } from '@/lib/marketplace/razorpay';
+import { useCheckoutQuote } from '@/lib/marketplace/quote';
+import { inr } from '@/lib/marketplace/format';
+import CheckoutSummary from '@/components/CheckoutSummary';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
 
@@ -41,9 +44,7 @@ export default function CheckoutPage() {
     }
   };
 
-  const subtotal = items.reduce((sum, item) => sum + (item.snapshot.price * item.quantity), 0);
-  const shipping = items.length > 0 ? 5000 : 0;
-  const total = subtotal + shipping;
+  const { quote, error: quoteError, loading: quoting } = useCheckoutQuote(items);
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,13 +228,13 @@ export default function CheckoutPage() {
 
           <button
             type="submit"
-            disabled={processing}
+            disabled={processing || !quote || quoting}
             className="w-full py-5 bg-brand-green text-white rounded-2xl font-black uppercase tracking-widest text-xs shadow-2xl shadow-brand-green/20 hover:bg-brand-orange transition-all flex items-center justify-center gap-3 disabled:opacity-50"
           >
             {processing ? (
               <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
             ) : (
-              <>Pay ₹{total / 100} Securely <ShieldCheck className="w-5 h-5" /></>
+              <>{quote ? `Pay ${inr(quote.totalPaise)} Securely` : 'Calculating total…'} <ShieldCheck className="w-5 h-5" /></>
             )}
           </button>
         </form>
@@ -261,19 +262,8 @@ export default function CheckoutPage() {
               ))}
             </div>
 
-            <div className="mt-8 pt-6 border-t border-[#f8f7f4] space-y-3">
-              <div className="flex justify-between text-xs font-bold uppercase tracking-widest text-text-muted">
-                <span>Subtotal</span>
-                <span className="text-text-dark">₹{subtotal / 100}</span>
-              </div>
-              <div className="flex justify-between text-xs font-bold uppercase tracking-widest text-text-muted">
-                <span>Shipping</span>
-                <span className="text-text-dark">₹{shipping / 100}</span>
-              </div>
-              <div className="pt-4 border-t border-[#f8f7f4] flex justify-between items-center">
-                <span className="font-serif font-bold text-text-dark text-lg">Total Amount</span>
-                <span className="text-brand-green font-bold text-2xl">₹{total / 100}</span>
-              </div>
+            <div className="mt-8 pt-6 border-t border-[#f8f7f4]">
+              <CheckoutSummary quote={quote} error={quoteError} loading={quoting} />
             </div>
           </div>
         </div>

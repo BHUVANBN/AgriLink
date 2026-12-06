@@ -98,6 +98,7 @@ export default function SupplierDashboard() {
   const router = useRouter();
   const { data: profile, error, isLoading } = useSWR(`${API}/auth/me`, fetcher);
   const { data: stats, isLoading: statsLoading } = useSWR(`${API}/supplier/stats`, fetcher);
+  const [range, setRange] = useState<7 | 30>(7);
   const { data: supplierOrders } = useSWR(`${API}/supplier/orders`, fetcher, { refreshInterval: 60_000 });
   const openOrders: any[] = (supplierOrders ?? []).filter((o: any) => ['PLACED', 'CONFIRMED', 'PROCESSING'].includes(String(o.orderStatus).toUpperCase()));
 
@@ -127,7 +128,11 @@ export default function SupplierDashboard() {
   if (!profile) return null;
 
   // Transform daily analytics for the chart
-  const chartData = stats?.dailyAnalytics?.map((d: any) => ({
+  const rangeStart = Date.now() - range * 24 * 60 * 60 * 1000;
+  const chartData = (stats?.dailyAnalytics ?? [])
+    .filter((d: any) => new Date(d.date).getTime() >= rangeStart)
+    .sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .map((d: any) => ({
     date: new Date(d.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
     revenue: d.revenuePaise / 100,
     orders: d.orderCount
@@ -206,8 +211,16 @@ export default function SupplierDashboard() {
                 <p className="text-[10px] text-text-muted font-black uppercase tracking-widest mt-1 italic">Revenue and orders over time</p>
               </div>
               <div className="flex items-center gap-3 bg-[#f8f7f4] p-1 rounded-xl border border-[#eae6de]">
-                 <button className="px-4 py-1.5 bg-white rounded-lg text-[9px] font-black uppercase tracking-widest text-text-dark shadow-sm">7D</button>
-                 <button className="px-4 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-text-dark transition-colors">30D</button>
+                 {([7, 30] as const).map((r) => (
+                   <button
+                     key={r}
+                     onClick={() => setRange(r)}
+                     aria-pressed={range === r}
+                     className={`px-4 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest transition-colors ${range === r ? 'bg-white text-text-dark shadow-sm' : 'text-text-muted hover:text-text-dark'}`}
+                   >
+                     {r}D
+                   </button>
+                 ))}
               </div>
             </div>
 

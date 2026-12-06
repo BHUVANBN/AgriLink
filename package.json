@@ -21,7 +21,7 @@
     "start:web": "pnpm --filter @agrilink/web dev",
     "build:packages": "pnpm --filter './packages/*' build",
     "test:contracts": "pnpm --filter @agrilink/blockchain test",
-    "test:ml": "python3 -I services/ml_service/tests/test_forecasting.py && python3 -I services/ml_service/tests/test_aadhaar.py"
+    "test:ml": "python3 -I services/ml_service/tests/test_forecasting.py && python3 -I services/ml_service/tests/test_aadhaar.py && python3 -I services/ml_service/tests/test_mandi_feed.py"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",

@@ -5,7 +5,6 @@ import useSWR from 'swr';
 import { 
   Users, 
   Search, 
-  MoreVertical, 
   ShieldAlert, 
   CheckCircle2, 
   Ban, 
@@ -24,12 +23,19 @@ const fetcher = (url: string) => fetch(url, { credentials: 'include' }).then(r =
 export default function UserDirectoryPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const { data, mutate, isLoading } = useSWR(`${API}/auth/admin/users?page=${page}&search=${search}`, fetcher);
+  const [role, setRole] = useState('');
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const query = new URLSearchParams({ page: String(page), search, ...(role ? { role } : {}) });
+  const { data, mutate, isLoading } = useSWR(`${API}/auth/admin/users?${query}`, fetcher);
 
   const toggleUserStatus = async (user: any) => {
     const action = user.isActive ? 'suspend' : 'reactivate';
-    const reason = user.isActive ? 'Policy violation or suspicious activity' : '';
-    
+    let reason = '';
+    if (user.isActive) {
+      reason = window.prompt(`Reason for suspending ${user.fullName || user.email} (shown in the audit log):`)?.trim() ?? '';
+      if (!reason) return;
+    }
+
     try {
       const res = await fetch(`${API}/auth/admin/users/${user.id}/${action}`, {
         method: 'POST',
@@ -59,14 +65,25 @@ export default function UserDirectoryPage() {
               type="text" 
               placeholder="Search directory by name, email, or phone..." 
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               className="w-full pl-16 pr-8 py-5 bg-slate-50 border border-slate-100 rounded-3xl text-sm font-bold focus:ring-2 focus:ring-slate-900/5 focus:bg-white outline-none transition-all"
             />
          </div>
          <div className="flex items-center gap-4 w-full md:w-auto">
-            <button className="flex-1 md:flex-none flex items-center justify-center gap-3 px-8 py-5 bg-white border border-slate-200 rounded-[1.5rem] text-xs font-black uppercase tracking-widest text-slate-600 hover:bg-slate-50 transition-all">
-               <Filter className="w-4 h-4" /> Filter By Role
-            </button>
+            <label className="flex-1 md:flex-none flex items-center gap-3 px-6 py-3 bg-white border border-slate-200 rounded-[1.5rem] text-xs font-black uppercase tracking-widest text-slate-600">
+               <Filter className="w-4 h-4" />
+               <select
+                 aria-label="Filter by role"
+                 value={role}
+                 onChange={(e) => { setRole(e.target.value); setPage(1); }}
+                 className="bg-transparent py-2 outline-none uppercase tracking-widest"
+               >
+                 <option value="">All roles</option>
+                 <option value="farmer">Farmers</option>
+                 <option value="supplier">Suppliers</option>
+                 <option value="admin">Admins</option>
+               </select>
+            </label>
          </div>
       </div>
 
@@ -113,9 +130,6 @@ export default function UserDirectoryPage() {
                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em]">{user.companyName || 'Individual Account'}</p>
                     </div>
                  </div>
-                 <button className="w-10 h-10 rounded-full bg-slate-50 flex items-center justify-center text-slate-400 hover:text-slate-900 transition-all">
-                    <MoreVertical className="w-5 h-5" />
-                 </button>
               </div>
 
               <div className="grid grid-cols-2 gap-6 mb-8">
@@ -142,7 +156,7 @@ export default function UserDirectoryPage() {
               </div>
 
               <div className="flex gap-4 pt-8 border-t border-slate-50">
-                 <button className="flex-1 py-4 bg-slate-50 text-slate-900 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-100 transition-all">
+                 <button onClick={() => setProfileId(user.id)} className="flex-1 py-4 bg-slate-50 text-slate-900 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-100 transition-all">
                     View Full Profile
                  </button>
                  <button 
@@ -185,6 +199,54 @@ export default function UserDirectoryPage() {
            ))}
         </div>
       )}
+
+      {profileId && <UserProfileModal id={profileId} onClose={() => setProfileId(null)} />}
+    </div>
+  );
+}
+
+function UserProfileModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data: u, isLoading } = useSWR(`${API}/auth/admin/users/${id}`, fetcher);
+  const when = (d?: string | null) => (d ? new Date(d).toLocaleString('en-IN') : '—');
+  const rows: [string, React.ReactNode][] = u ? [
+    ['Name', u.fullName || '—'],
+    ['Company', u.companyName || '—'],
+    ['Role', u.role],
+    ['Email', <>{u.email} {u.emailVerified ? '(verified)' : '(not verified)'}</>],
+    ['Phone', u.phone || '—'],
+    ['Joined', when(u.createdAt)],
+    ['KYC status', u.kycStatus],
+    ['KYC submitted', when(u.kycSubmittedAt)],
+    ['KYC reviewed', u.kycReviewedAt ? `${when(u.kycReviewedAt)}${u.kycReviewedBy ? ` by ${u.kycReviewedBy}` : ''}` : '—'],
+    ...(u.kycRejectionReason ? [['Rejection reason', u.kycRejectionReason] as [string, React.ReactNode]] : []),
+    ['Account', u.isActive ? 'Active' : 'Suspended'],
+    ...(!u.isActive ? [
+      ['Suspended', `${when(u.suspendedAt)}${u.suspendedBy ? ` by ${u.suspendedBy}` : ''}`] as [string, React.ReactNode],
+      ['Suspension reason', u.suspendReason || '—'] as [string, React.ReactNode],
+    ] : []),
+    ['User ID', <span className="font-mono text-[11px]">{u.id}</span>],
+  ] : [];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={onClose}>
+      <div className="bg-white rounded-[2rem] w-full max-w-lg max-h-[90vh] overflow-y-auto p-8 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-6">
+          <h3 className="text-xl font-black text-slate-900">User profile</h3>
+          <button onClick={onClose} className="text-xs font-black uppercase tracking-widest text-slate-400 hover:text-slate-900">Close</button>
+        </div>
+        {isLoading || !u ? (
+          <div className="h-48 bg-slate-50 rounded-2xl animate-pulse" />
+        ) : (
+          <dl className="divide-y divide-slate-100">
+            {rows.map(([k, v]) => (
+              <div key={k} className="grid grid-cols-3 gap-4 py-3 text-sm">
+                <dt className="text-slate-400 font-bold text-xs uppercase tracking-widest">{k}</dt>
+                <dd className="col-span-2 text-slate-900 font-medium break-words">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
     </div>
   );
 }

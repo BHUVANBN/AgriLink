@@ -57,6 +57,7 @@ export async function adminRoutes(fastify: FastifyInstance) {
           { email: { contains: search, mode: 'insensitive' } },
           { fullName: { contains: search, mode: 'insensitive' } },
           { companyName: { contains: search, mode: 'insensitive' } },
+          { phone: { contains: search } },
         ];
       }
 
@@ -148,17 +149,28 @@ export async function adminRoutes(fastify: FastifyInstance) {
     { preHandler: [(fastify as any).authenticate, requireAdmin] },
     async (req: FastifyRequest, reply: FastifyReply) => {
       try {
-        const { page = 1, limit = 20 } = req.query as any;
+        const { page = 1, limit = 20, role, search } = req.query as any;
         
         const skip = (Number(page) - 1) * Number(limit);
+        const where: Record<string, any> = {
+          kycStatus: 'pending',
+          emailVerified: true,
+          isActive: true,
+        };
+        if (role === 'farmer' || role === 'supplier') where.role = role;
+        if (typeof search === 'string' && search.trim()) {
+          const q = search.trim().slice(0, 100);
+          where.OR = [
+            { email: { contains: q, mode: 'insensitive' } },
+            { fullName: { contains: q, mode: 'insensitive' } },
+            { companyName: { contains: q, mode: 'insensitive' } },
+            { phone: { contains: q } },
+          ];
+        }
         
         const [users, total] = await Promise.all([
           User.findMany({
-            where: { 
-              kycStatus: 'pending',
-              emailVerified: true,
-              isActive: true,
-            },
+            where,
             skip,
             take: Number(limit),
             orderBy: { kycSubmittedAt: 'asc' },
@@ -173,13 +185,7 @@ export async function adminRoutes(fastify: FastifyInstance) {
               createdAt: true,
             },
           }),
-          User.count({ 
-            where: { 
-              kycStatus: 'pending',
-              emailVerified: true,
-              isActive: true,
-            } 
-          }),
+          User.count({ where }),
         ]);
 
         return reply.send({

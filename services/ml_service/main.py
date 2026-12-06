@@ -23,7 +23,11 @@ logger = logging.getLogger("ml-service")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    from scheduler import start_scheduler
+    scheduler = start_scheduler()
     yield
+    if scheduler:
+        scheduler.shutdown(wait=False)
     await close_db()
 
 app = FastAPI(

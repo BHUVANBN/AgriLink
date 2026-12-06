@@ -49,7 +49,7 @@ export default function ProductDetailPage() {
    const product = data?.data;
    const cartCount = cartData?.data?.length ?? 0;
 
-   async function addToCart() {
+   async function addToCart(goToCheckout = false) {
       if (!product) return;
       setAdding(true);
       try {
@@ -76,6 +76,10 @@ export default function ProductDetailPage() {
             throw new Error(j.error ?? 'Failed');
          }
          mutateCart();
+         if (goToCheckout) {
+            router.push('/dashboard/farmer/marketplace/checkout');
+            return;
+         }
          toast.success(`${qty} items added to Basket`);
       } catch (err: any) {
          toast.error(err.message);
@@ -240,13 +244,13 @@ export default function ProductDetailPage() {
                            ) : (
                               <>
                                  <button
-                                    onClick={addToCart}
+                                    onClick={() => addToCart()}
                                     disabled={adding}
                                     className="flex-1 py-5 rounded-3xl bg-green-600 text-white font-black uppercase text-xs tracking-widest italic shadow-2xl shadow-green-900/50 hover:brightness-110 active:scale-95 transition-all"
                                  >
                                     {adding ? '...' : 'Commit to Basket'}
                                  </button>
-                                 <button className="flex-1 py-5 rounded-3xl border border-white/10 text-white font-black uppercase text-xs tracking-widest italic hover:bg-white/5 active:scale-95 transition-all">Instant Buy</button>
+                                 <button onClick={() => addToCart(true)} disabled={adding} className="flex-1 py-5 rounded-3xl border border-white/10 text-white font-black uppercase text-xs tracking-widest italic hover:bg-white/5 active:scale-95 transition-all disabled:opacity-50">Buy Now</button>
                               </>
                            )}
                         </div>

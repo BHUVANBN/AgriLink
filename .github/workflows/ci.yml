@@ -62,6 +62,7 @@ jobs:
           python-version: "3.12"
       - run: python -I services/ml_service/tests/test_forecasting.py
       - run: python -I services/ml_service/tests/test_aadhaar.py
+      - run: python -I services/ml_service/tests/test_mandi_feed.py
       - name: Syntax check
         run: python -m compileall -q services/ml_service
 

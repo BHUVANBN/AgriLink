@@ -214,7 +214,7 @@ export default function LandMappingPage() {
                       <div id="header">
                         <div>
                           <h1>${mappingResult?.surveyNumber ? 'Survey No. ' + mappingResult.surveyNumber : 'AgriLink Geospatial'}</h1>
-                          <div style="font-size:9px; color:#64748b;">${mappingResult?.center ? mappingResult.center.lat.toFixed(5) + '°N, ' + mappingResult.center.lng.toFixed(5) + '°E' : 'v2.0.4-stable'}</div>
+                          <div style="font-size:9px; color:#64748b;">${mappingResult?.center ? mappingResult.center.lat.toFixed(5) + '°N, ' + mappingResult.center.lng.toFixed(5) + '°E' : 'No boundary mapped yet'}</div>
                         </div>
                         ${mappingResult ? `
                         <div style="display:flex; gap:15px; text-align:right;">
@@ -226,7 +226,7 @@ export default function LandMappingPage() {
 
                       <div id="controls">
                         <button class="btn" onclick="location.reload()">Reset View</button>
-                        <button class="btn active">Satellite</button>
+                        <span class="btn active" style="cursor:default">Satellite view</span>
                       </div>
 
                       ${!mappingResult ? '<div class="overlay">Awaiting Survey Synchronization</div>' : ''}

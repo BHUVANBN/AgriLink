@@ -18,34 +18,40 @@ function AgreementModal({ partner, myProfile, onClose, onProposed }: { partner: 
   const [duration, setDuration] = useState(12);
   const [showPreview, setShowPreview] = useState(false);
 
+  const [password, setPassword] = useState('');
+
+  // Mirrors the document the blockchain service generates (services/blockchain
+  // buildAgreementDocument); the final text uses KYC-verified records.
+  const start = new Date();
+  const end = new Date(start);
+  end.setMonth(end.getMonth() + duration);
+  const ymd = (d: Date) => d.toISOString().slice(0, 10);
   const agreementText = `LAND INTEGRATION & PROFIT SHARING AGREEMENT
 
-This Agreement is made on ${new Date().toLocaleDateString()} between:
+PARTY 1
+  Name: ${myProfile.nameEnglish || myProfile.nameDisplay}
+  AgriLink ID: ${myProfile.userId}
+  Land: Survey No. ${myProfile.surveyNumber}${myProfile.hissaNumber ? `/${myProfile.hissaNumber}` : ''} — ${Number(myProfile.totalExtentAcres ?? 0).toFixed(2)} acres
 
-PARTY 1 (Owner): ${myProfile.nameDisplay}
-ID: ${myProfile.userId}
-Land Survey: #${myProfile.surveyNumber}
-Area: ${myProfile.totalExtentAcres} Acres
+PARTY 2
+  Name: ${partner.nameEnglish || partner.nameDisplay}
+  AgriLink ID: ${partner.userId}
+  Land: Survey No. ${partner.surveyNumber}${partner.hissaNumber ? `/${partner.hissaNumber}` : ''} — ${Number(partner.totalExtentAcres ?? 0).toFixed(2)} acres
 
-PARTY 2 (Partner): ${partner.nameDisplay}
-ID: ${partner.userId}
-Land Survey: #${partner.surveyNumber}
-Area: ${partner.totalExtentAcres} Acres
+TERMS
+  1. Period: ${ymd(start)} to ${ymd(end)}.
+  2. Profit share: Party 1 ${myShare}% / Party 2 ${100 - myShare}% of net proceeds.
+  3. Crop selection and inputs are decided jointly.
+  4. Either party may revoke before expiry; revocation is recorded on-chain.
 
-TERMS OF INTEGRATION:
-1. Operations: The parties agree to integrate agricultural operations for a period of ${duration} months.
-2. Profit Sharing: Party 1 shall receive ${myShare}% and Party 2 shall receive ${100 - myShare}% of net proceeds.
-3. Governance: Decisions regarding crop selection and inputs will be made mutually.
-4. Blockchain Verification: This agreement is secured on the Polygon network and is legally binding upon digital signature.
+VERIFICATION
+  This document is pinned to IPFS. Its content identifier (CID) is stored in the
+  LandAgreementRegistry smart contract on Polygon together with both parties' signatures.
 
-DATE: ${new Date().toISOString()}
-AGREEMENT HASH: [ASSIGNED ON-CHAIN]
-
-(Preview — the final document is generated from your verified Aadhaar/RTC records.)`;
+(Preview — the final document uses your KYC-verified Aadhaar and RTC records.)`;
 
   async function propose() {
-    const password = window.prompt('Please enter your password to authorize this legal contract on the blockchain:');
-    if (!password) return;
+    if (!password) return toast.error('Enter your password to sign');
 
     setSubmitting(true);
     try {
@@ -139,6 +145,14 @@ AGREEMENT HASH: [ASSIGNED ON-CHAIN]
                 <CheckCircle className="w-5 h-5 text-blue-500 mt-0.5" />
                 <p className="text-blue-800 text-xs font-medium">Please review all terms. This document will be permanently stored on IPFS and indexed on the Polygon blockchain.</p>
               </div>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                placeholder="Your AgriLink password (to sign)"
+                className="input-field py-4"
+              />
             </motion.div>
           )}
         </div>
@@ -153,8 +167,8 @@ AGREEMENT HASH: [ASSIGNED ON-CHAIN]
               <button onClick={() => setShowPreview(false)} className="px-6 py-4 border border-[#eae6de] rounded-2xl text-xs font-black uppercase tracking-widest text-text-muted hover:bg-white transition-all">
                 Back to Edit
               </button>
-              <button onClick={propose} disabled={submitting} className="btn-primary flex-1 py-4 text-xs font-black uppercase tracking-widest shadow-xl shadow-brand-green/20">
-                {submitting ? 'Verifying...' : 'Sign & Deploy to Chain'}
+              <button onClick={propose} disabled={submitting || !password} className="btn-primary flex-1 py-4 text-xs font-black uppercase tracking-widest shadow-xl shadow-brand-green/20">
+                {submitting ? 'Recording on Polygon…' : 'Sign & send proposal'}
               </button>
             </>
           )}
@@ -164,7 +178,67 @@ AGREEMENT HASH: [ASSIGNED ON-CHAIN]
   );
 }
 
-function ViewAgreementModal({ agreement, onClose, onSign, signing }: { agreement: any; onClose: () => void; onSign: (id: string) => void; signing: string | null }) {
+const STATUS_LABEL: Record<number, { label: string; cls: string }> = {
+  0: { label: 'Draft', cls: 'bg-slate-100 text-slate-600' },
+  1: { label: 'Awaiting signature', cls: 'bg-amber-100 text-amber-700' },
+  2: { label: 'Active', cls: 'bg-green-100 text-green-700' },
+  3: { label: 'Expired', cls: 'bg-slate-100 text-slate-600' },
+  4: { label: 'Revoked', cls: 'bg-red-100 text-red-700' },
+};
+
+const EVENT_LABEL: Record<string, string> = {
+  AgreementCreated: 'Created',
+  AgreementSigned: 'Signed',
+  AgreementRevoked: 'Revoked',
+};
+
+const fmtDate = (ts: number) =>
+  ts ? new Date(ts * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+
+function AgreementDetailsModal({ agreement, myUserId, onClose, onChanged }: {
+  agreement: any; myUserId: string; onClose: () => void; onChanged: () => void;
+}) {
+  const id = agreement.agreementId;
+  const { data: doc, error: docError, isLoading: docLoading } = useSWR(`${API}/blockchain/agreements/${id}/document`, fetcher);
+  const { data: txData } = useSWR(`${API}/blockchain/agreements/${id}/transactions`, fetcher);
+
+  const [action, setAction] = useState<'sign' | 'revoke' | null>(null);
+  const [password, setPassword] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const iAmFarmer1 = agreement.farmer1UserId === myUserId;
+  const mySignedAt = iAmFarmer1 ? agreement.farmer1SignedAt : agreement.farmer2SignedAt;
+  const myShare = iAmFarmer1 ? agreement.farmer1SharePercent : agreement.farmer2SharePercent;
+  const canSign = agreement.status === 1 && !mySignedAt;
+  const canRevoke = agreement.status === 1 || agreement.status === 2;
+  const status = STATUS_LABEL[agreement.status] ?? STATUS_LABEL[0];
+  const txs: any[] = txData?.transactions ?? [];
+
+  async function submit() {
+    if (!action || !password) return;
+    if (action === 'revoke' && !reason.trim()) return toast.error('Please give a reason for revoking');
+    setBusy(true);
+    try {
+      const res = await fetch(`${API}/blockchain/agreements/${id}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(action === 'sign' ? { password } : { password, reason: reason.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error ?? 'Request failed');
+      toast.success(action === 'sign' ? 'Signed — recorded on Polygon' : 'Agreement revoked — recorded on Polygon');
+      setPassword('');
+      onChanged();
+      onClose();
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2f2d29]/60 backdrop-blur-md">
       <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="bg-white rounded-[2.5rem] w-full max-w-2xl overflow-hidden flex flex-col max-h-[95vh] shadow-2xl border border-[#eae6de]">
@@ -174,45 +248,136 @@ function ViewAgreementModal({ agreement, onClose, onSign, signing }: { agreement
               <FileText className="w-6 h-6 text-brand-green" />
             </div>
             <div>
-              <h3 className="text-xl font-bold text-text-dark font-serif">Review Partnership Terms</h3>
-              <p className="text-[10px] font-black text-text-muted uppercase tracking-widest">Received Proposal</p>
+              <h3 className="text-xl font-bold text-text-dark font-serif">Land agreement</h3>
+              <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${status.cls}`}>{status.label}</span>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-[#f8f7f4] rounded-full transition-colors"><X className="w-5 h-5 text-text-muted" /></button>
+          <button onClick={onClose} aria-label="Close" className="p-2 hover:bg-[#f8f7f4] rounded-full transition-colors"><X className="w-5 h-5 text-text-muted" /></button>
         </div>
 
         <div className="p-8 space-y-6 overflow-y-auto bg-white">
-          <div className="p-6 rounded-3xl bg-[#f8f7f4] border border-[#eae6de]">
-            <p className="text-[10px] text-brand-orange font-black uppercase tracking-widest mb-4">Agreement Details</p>
-            <div className="grid grid-cols-2 gap-4 text-sm font-medium text-text-dark">
-              <div>
-                <p className="text-text-muted text-[10px] uppercase font-bold mb-1">Proposer</p>
-                <p>{agreement.farmer1Name}</p>
-              </div>
-              <div>
-                <p className="text-text-muted text-[10px] uppercase font-bold mb-1">Your Share</p>
-                <p>{agreement.farmer2SharePercent}%</p>
-              </div>
+          <div className="p-6 rounded-3xl bg-[#f8f7f4] border border-[#eae6de] grid grid-cols-2 gap-4 text-sm font-medium text-text-dark">
+            <div>
+              <p className="text-text-muted text-[10px] uppercase font-bold mb-1">Party 1 (proposer)</p>
+              <p>{agreement.farmer1Name} · {agreement.farmer1SharePercent}%</p>
+              <p className="text-[11px] text-text-muted">{agreement.farmer1SignedAt ? `Signed ${fmtDate(agreement.farmer1SignedAt)}` : 'Not signed'}</p>
+            </div>
+            <div>
+              <p className="text-text-muted text-[10px] uppercase font-bold mb-1">Party 2</p>
+              <p>{agreement.farmer2Name} · {agreement.farmer2SharePercent}%</p>
+              <p className="text-[11px] text-text-muted">{agreement.farmer2SignedAt ? `Signed ${fmtDate(agreement.farmer2SignedAt)}` : 'Not signed'}</p>
+            </div>
+            <div>
+              <p className="text-text-muted text-[10px] uppercase font-bold mb-1">Period</p>
+              <p>{fmtDate(agreement.startTimestamp)} – {fmtDate(agreement.endTimestamp)}</p>
+            </div>
+            <div>
+              <p className="text-text-muted text-[10px] uppercase font-bold mb-1">Your share</p>
+              <p>{myShare}% of net proceeds</p>
             </div>
           </div>
 
-          <div className="bg-[#fcfcfc] border-2 border-[#eae6de] border-dashed rounded-3xl p-8 font-mono text-[13px] leading-relaxed text-text-dark shadow-inner min-h-[200px]">
-            <p className="italic text-text-muted mb-4 text-xs font-sans">[Legal document content fetched from IPFS CID: {agreement.documentCid.slice(0, 10)}...]</p>
-            <p>This digital smart contract establishes a profit-sharing partnership between {agreement.farmer1Name} and {agreement.farmer2Name}. By counter-signing, you agree to the division of yields as specified above for the duration of the operational period.</p>
+          <div>
+            <p className="text-[10px] text-brand-orange font-black uppercase tracking-widest mb-3">Full agreement text (stored on IPFS)</p>
+            <div className="bg-[#fcfcfc] border-2 border-[#eae6de] border-dashed rounded-3xl p-6 shadow-inner min-h-[160px]">
+              {docLoading ? (
+                <p className="text-xs text-text-muted">Loading the signed document…</p>
+              ) : doc?.text ? (
+                <pre className="whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-text-dark">{doc.text}</pre>
+              ) : (
+                <p className="text-xs text-red-600">
+                  Could not load the document{docError ? '' : ' right now'}. You can open it directly on{' '}
+                  <a className="underline" href={agreement.documentUrl} target="_blank" rel="noreferrer">IPFS</a>. Do not sign until you have read it.
+                </p>
+              )}
+            </div>
+            <p className="text-[10px] text-text-muted mt-2 break-all">IPFS CID: {agreement.documentCid}</p>
           </div>
+
+          <div>
+            <p className="text-[10px] text-brand-orange font-black uppercase tracking-widest mb-3">On-chain record</p>
+            <ul className="space-y-2 text-xs">
+              {txs.length === 0 && <li className="text-text-muted">Transactions are being looked up on Polygon…</li>}
+              {txs.map((t) => (
+                <li key={`${t.event}-${t.txHash}`} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#f8f7f4]">
+                  <span className="font-bold text-text-dark">{EVENT_LABEL[t.event] ?? t.event}</span>
+                  {t.url ? (
+                    <a href={t.url} target="_blank" rel="noreferrer" className="font-mono text-brand-green hover:underline truncate">
+                      {t.txHash.slice(0, 10)}…{t.txHash.slice(-6)} ↗
+                    </a>
+                  ) : (
+                    <span className="font-mono text-text-muted truncate">{t.txHash.slice(0, 10)}…</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {(txData?.contractUrl ?? agreement.contractUrl) && (
+              <a href={txData?.contractUrl ?? agreement.contractUrl} target="_blank" rel="noreferrer" className="inline-block mt-3 text-[11px] font-bold text-brand-green hover:underline">
+                View the AgriLink registry contract on Polygonscan ↗
+              </a>
+            )}
+          </div>
+
+          {action && (
+            <div className="p-6 rounded-3xl border border-[#eae6de] space-y-3">
+              <p className="text-sm font-bold text-text-dark">
+                {action === 'sign' ? 'Confirm your signature' : 'Revoke this agreement'}
+              </p>
+              {action === 'revoke' && (
+                <input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  maxLength={200}
+                  placeholder="Reason (recorded on-chain)"
+                  className="w-full px-4 py-3 rounded-xl border border-[#eae6de] text-sm"
+                />
+              )}
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                placeholder="Your AgriLink password"
+                className="w-full px-4 py-3 rounded-xl border border-[#eae6de] text-sm"
+                onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+              />
+              <p className="text-[11px] text-text-muted">
+                {action === 'sign'
+                  ? 'Your signature is written permanently to the Polygon blockchain.'
+                  : 'Revocation is permanent and visible to both parties on-chain.'}
+              </p>
+            </div>
+          )}
         </div>
 
-        <div className="p-8 border-t border-[#f8f7f4] bg-[#fdfcfb] flex gap-4">
-          <button onClick={onClose} className="px-6 py-4 border border-[#eae6de] rounded-2xl text-xs font-black uppercase tracking-widest text-text-muted hover:bg-white transition-all">
-            Later
+        <div className="p-8 border-t border-[#f8f7f4] bg-[#fdfcfb] flex flex-wrap gap-4">
+          <button onClick={action ? () => { setAction(null); setPassword(''); } : onClose} className="px-6 py-4 border border-[#eae6de] rounded-2xl text-xs font-black uppercase tracking-widest text-text-muted hover:bg-white transition-all">
+            {action ? 'Back' : 'Close'}
           </button>
-          <button 
-            onClick={() => onSign(agreement.agreementId)} 
-            disabled={signing === agreement.agreementId} 
-            className="btn-primary flex-1 py-4 text-xs font-black uppercase tracking-widest shadow-xl shadow-brand-green/20"
-          >
-            {signing === agreement.agreementId ? 'Signing...' : 'Counter-Sign & Activate'}
-          </button>
+          {!action && canRevoke && (
+            <button onClick={() => setAction('revoke')} className="px-6 py-4 border border-red-200 text-red-600 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-red-50 transition-all">
+              Revoke
+            </button>
+          )}
+          {!action && canSign && (
+            <button
+              onClick={() => setAction('sign')}
+              disabled={!doc?.text}
+              title={doc?.text ? undefined : 'Read the agreement before signing'}
+              className="btn-primary flex-1 py-4 text-xs font-black uppercase tracking-widest shadow-xl shadow-brand-green/20 disabled:opacity-50"
+            >
+              Sign agreement
+            </button>
+          )}
+          {action && (
+            <button
+              onClick={submit}
+              disabled={busy || !password}
+              className={`flex-1 py-4 rounded-2xl text-xs font-black uppercase tracking-widest text-white disabled:opacity-50 ${action === 'revoke' ? 'bg-red-600 hover:bg-red-700' : 'bg-brand-green hover:bg-brand-green-hover'}`}
+            >
+              {busy ? 'Recording on Polygon…' : action === 'sign' ? 'Sign now' : 'Revoke now'}
+            </button>
+          )}
         </div>
       </motion.div>
     </div>
@@ -238,7 +403,6 @@ export default function IntegrationPage() {
   const myAgreements = agreementsResult?.agreements ?? [];
 
   const [enabling, setEnabling] = useState(false);
-  const [signing, setSigning] = useState<string | null>(null);
   const [selectedPartner, setSelectedPartner] = useState<any>(null);
   const [viewingAgreement, setViewingAgreement] = useState<any>(null);
 
@@ -275,32 +439,6 @@ export default function IntegrationPage() {
       setEnabling(false);
     }
   }
-
-  async function signAgreement(id: string) {
-    const password = window.prompt('Please enter your password to counter-sign this legal agreement on the Polygon blockchain:');
-    if (!password) return;
-
-    setSigning(id);
-    try {
-      const res = await fetch(`${API}/blockchain/agreements/${id}/sign`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ password }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? 'Failed to sign');
-      toast.success('Agreement successfully activated on Polygon!');
-      mutateAgreements();
-      setViewingAgreement(null);
-    } catch (err: any) {
-      toast.error(err.message);
-    } finally {
-      setSigning(null);
-    }
-  }
-
-  // ViewAgreementModal and AgreementModal are now top-level components
 
   return (
     <div className="min-h-screen bg-brand-bg font-sans">
@@ -442,8 +580,9 @@ export default function IntegrationPage() {
                       </div>
 
                       {(() => {
-                        const existing = myAgreements?.find((a: any) => 
-                          a.farmer1UserId === p.userId || a.farmer2UserId === p.userId
+                        const existing = myAgreements?.find((a: any) =>
+                          (a.status === 1 || a.status === 2) &&
+                          (a.farmer1UserId === p.userId || a.farmer2UserId === p.userId)
                         );
                         
                         if (existing) {
@@ -485,9 +624,9 @@ export default function IntegrationPage() {
                 {myAgreements.map((agr: any) => {
                   const isInitiator = agr.farmer1UserId === profile?.userId;
                   const partnerName = isInitiator ? agr.farmer2Name : agr.farmer1Name;
-                  const isPending = agr.status === 1;
                   const isActive = agr.status === 2;
-                  const needsMySignature = isPending && (agr.farmer1UserId === profile?.userId ? !agr.farmer1SignedAt : !agr.farmer2SignedAt);
+                  const needsMySignature = agr.status === 1 && (isInitiator ? !agr.farmer1SignedAt : !agr.farmer2SignedAt);
+                  const badge = STATUS_LABEL[agr.status] ?? STATUS_LABEL[0];
 
                   return (
                     <div key={agr.agreementId} className="bg-white rounded-3xl border border-[#eae6de] p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-6">
@@ -499,30 +638,22 @@ export default function IntegrationPage() {
                           <h4 className="text-text-dark font-bold font-serif">Integration with {partnerName}</h4>
                           <div className="flex items-center gap-3 mt-1">
                             <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">ID: {agr.agreementId.slice(0, 8)}</span>
-                            <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${isActive ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
-                              {isActive ? 'Active' : 'Awaiting Signatures'}
+                            <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${badge.cls}`}>
+                              {badge.label}
                             </div>
                           </div>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-4 border-t sm:border-t-0 pt-4 sm:pt-0">
-                        <a
-                          href={`https://gateway.pinata.cloud/ipfs/${agr.documentCid}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-xs font-bold text-brand-green hover:underline flex items-center gap-2"
+                        <button
+                          onClick={() => setViewingAgreement(agr)}
+                          className={needsMySignature
+                            ? 'px-6 py-2 bg-brand-green text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-brand-green-hover transition-all shadow-md shadow-brand-green/20 flex items-center gap-2'
+                            : 'text-xs font-bold text-brand-green hover:underline flex items-center gap-2'}
                         >
-                          View Terms <ArrowRight className="w-3.5 h-3.5 rotate-[-45deg]" />
-                        </a>
-                        {agr.status === 1 && agr.farmer2UserId === profile?.userId && (
-                          <button
-                            onClick={() => setViewingAgreement(agr)}
-                            className="px-6 py-2 bg-brand-green text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-brand-green-hover transition-all shadow-md shadow-brand-green/20 flex items-center gap-2"
-                          >
-                            Review &amp; Sign <ArrowRight className="w-3 h-3" />
-                          </button>
-                        )}
+                          {needsMySignature ? 'Review & Sign' : 'View agreement'} <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -548,11 +679,11 @@ export default function IntegrationPage() {
         )}
 
         {viewingAgreement && (
-          <ViewAgreementModal 
-            agreement={viewingAgreement} 
-            onClose={() => setViewingAgreement(null)} 
-            onSign={signAgreement}
-            signing={signing}
+          <AgreementDetailsModal
+            agreement={viewingAgreement}
+            myUserId={profile?.userId}
+            onClose={() => setViewingAgreement(null)}
+            onChanged={() => mutateAgreements()}
           />
         )}
       </AnimatePresence>

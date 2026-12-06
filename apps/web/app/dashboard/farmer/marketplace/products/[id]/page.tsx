@@ -111,7 +111,12 @@ export default function ProductDetailPage() {
             <div>
               <p className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-1">Price</p>
               <p className="text-3xl font-bold text-brand-green">₹{product.price / 100}</p>
-              <p className="text-[10px] text-text-muted">Inclusive of all taxes (GST 18%)</p>
+              <p className="text-[10px] text-text-muted">
+                {(() => {
+                  const rate = Math.round(((product.supplier?.taxRate ?? 0.18) as number) * 100);
+                  return (product.supplier?.taxInclusive ?? true) ? `Inclusive of GST (${rate}%)` : `+ GST ${rate}% at checkout`;
+                })()}
+              </p>
             </div>
             <div className="text-right">
               <p className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-1">In Stock</p>

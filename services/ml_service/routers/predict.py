@@ -1,15 +1,16 @@
 """
 Crop Price Prediction Router — Standardized AI Core for AgriLink
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from typing import Optional, List
 import logging, os, json
 from datetime import datetime
 import pandas as pd
-import requests
 from db import get_pool
 from forecasting import forecast_prices
+from auth import require_role
+from mandi_feed import refresh_mandi_prices
 
 router = APIRouter()
 logger = logging.getLogger("predict")
@@ -43,90 +44,6 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # ── Logic ─────────────────────────────────────────────────────
 
-def fetch_agmarknet_data(commodity_id: str, state_id: str, district_id: str, market_id: str, from_date: str, to_date: str) -> list:
-    """
-    Fetch real-time crop price data from Agmarknet API
-    """
-    try:
-        # Build Agmarknet API URL with fixed and user-selected parameters
-        base_url = "https://api.agmarknet.gov.in/v1/all-type-report/all-type-report"
-        params = {
-            'type': '3',                    # Fixed: Price reports
-            'from_date': from_date,           # Fixed: Start date
-            'to_date': to_date,               # Fixed: End date
-            'msp': '0',                    # Fixed: Minimum Support Price
-            'period': 'date',              # Fixed: Daily prices
-            'group': '[1]',                # Fixed: Cereals group (most common)
-            'commodity': f'[{commodity_id}]',  # User selected: Specific commodity
-            'state': '[16]',                  # Fixed: Maharashtra state (16)
-            'district': f'[{district_id}]',      # User selected: District
-            'market': f'[{market_id}]' if market_id and market_id != "" else '[]',      # User selected: Market
-            'page': '1',
-            'options': '2',
-            'limit': '500'
-        }
-        
-        # Construct full URL for debugging
-        import urllib.parse
-        query_string = urllib.parse.urlencode(params)
-        full_url = f"{base_url}?{query_string}"
-        logger.info(f"Full Agmarknet URL: {full_url}")
-        
-        logger.info(f"Fetching Agmarknet data for commodity: {commodity_id}, district: {district_id}, market: {market_id}")
-        
-        # Add User-Agent header to avoid blocking
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-        }
-        
-        response = requests.get(base_url, params=params, headers=headers, timeout=30)
-        logger.info(f"Response status: {response.status_code}")
-        
-        response.raise_for_status()
-        
-        data = response.json()
-        records = data.get('rows', [])  # Use 'rows' instead of 'data'
-        
-        logger.info(f"Successfully fetched {len(records)} records from Agmarknet")
-        return records
-        
-    except requests.RequestException as e:
-        logger.error(f"Agmarknet API error: {e}")
-        return []
-    except Exception as e:
-        logger.error(f"Unexpected error fetching Agmarknet data: {e}")
-        return []
-
-async def sync_agmarknet_to_database(commodity_id: str, market_id: str, district_id: str) -> list:
-    """
-    Fetch real-time Agmarknet data and return directly (no database storage)
-    """
-    try:
-        # Get last 5 years of data
-        from_date = (datetime.now() - pd.DateOffset(years=5)).strftime('%Y-%m-%d')
-        to_date = datetime.now().strftime('%Y-%m-%d')
-        
-        # Fetch from Agmarknet with fixed state (16 = Maharashtra)
-        logger.info(f"Fetching Agmarknet data for commodity: {commodity_id}, district: {district_id}, market: {market_id}")
-        
-        # Handle empty market case
-        market_param = market_id if market_id and market_id != "" else ""
-        
-        records = fetch_agmarknet_data(commodity_id, '16', district_id, market_param, from_date, to_date)
-        
-        logger.info(f"Fetched {len(records)} records from Agmarknet")
-        
-        if not records:
-            logger.warning(f"No records found for commodity {commodity_id} in district {district_id}, market {market_id}")
-            return []
-        
-        logger.info(f"Successfully fetched {len(records)} records from Agmarknet")
-        return records
-        
-    except Exception as e:
-        logger.error(f"Agmarknet fetch error: {e}")
-        return []
-
 # ── Logic ─────────────────────────────────────────────────────
 
 M_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -146,80 +63,87 @@ def generate_forecast(chronological_prices: list, months: int) -> list:
         ))
     return out
 
-class SyncRequest(BaseModel):
-    commodity_id: str
-    market_id: str
-    district_id: str  # State is fixed as 16 (Maharashtra)
+class HistoryRow(BaseModel):
+    rep_date: str
+    cmdt_name: Optional[str] = None
+    market_name: Optional[str] = None
+    model_price_wt: float
 
-class SyncResponse(BaseModel):
+
+class HistoryResponse(BaseModel):
     success: bool
-    message: str
-    data: dict = {}
+    historicalData: List[HistoryRow] = []
+    forecast: List[PricePoint] = []
+    basePrice: Optional[float] = None
+    lastUpdated: Optional[str] = None
     error: Optional[str] = None
+
 
 # ── Endpoints ────────────────────────────────────────────────────
 
-@router.post("/sync-agmarknet", response_model=SyncResponse)
-async def sync_agmarknet_data(req: SyncRequest):
-    """
-    Fetch real-time Agmarknet data, display as table, then predict future prices
-    """
+@router.post("/refresh", dependencies=[Depends(require_role("admin"))])
+async def refresh_prices():
+    """Admin: pull today's mandi prices from data.gov.in now (normally daily at 19:30 IST)."""
     try:
-        logger.info(f"Fetching Agmarknet data for commodity: {req.commodity_id}, market: {req.market_id}, district: {req.district_id}")
-        
-        # Fetch 5 years of historical data
-        records = await sync_agmarknet_to_database(
-            req.commodity_id, 
-            req.market_id, 
-            req.district_id
-        )
-        
-        if records:
-            # Extract all prices for AI prediction (convert strings to numbers)
-            prices = [float(record.get('model_price_wt', 0)) for record in records if record.get('model_price_wt')]
-            
-            # Agmarknet returns newest first → reverse to chronological
-            if prices:
-                base_price = prices[0]  # Latest price
-                forecast = generate_forecast(list(reversed(prices)), 4)
-                trend_factor = (forecast[-1].predictedPrice - base_price) / base_price if base_price else 0.0
-
-                return SyncResponse(
-                    success=True,
-                    message="Data fetched and predictions generated successfully",
-                    data={
-                        'historical_data': records,
-                        'prices': prices,
-                        'forecast': [f.dict() for f in forecast],
-                        'base_price': base_price,
-                        'trend_factor': trend_factor,
-                        'forecast_months': 4
-                    },
-                    error=None
-                )
-            else:
-                return SyncResponse(
-                    success=False,
-                    message="No price data found",
-                    data={},
-                    error="No valid price data in records"
-                )
-        else:
-            return SyncResponse(
-                success=False,
-                message="No data found",
-                data={},
-                error="No records found for this selection"
-            )
-                
+        return {"success": True, "data": await refresh_mandi_prices(get_pool())}
     except Exception as e:
-        logger.error(f"Agmarknet fetch error: {e}")
-        return SyncResponse(
-            success=False,
-            message=f"Fetch failed: {str(e)}",
-            data={},
-            error=str(e)
+        logger.error(f"Manual mandi refresh failed: {e}")
+        raise HTTPException(status_code=502, detail="data.gov.in request failed")
+
+
+@router.get("/history", response_model=HistoryResponse)
+async def price_history(commodity_id: int, district_id: int, market_id: Optional[int] = None, years: int = 3):
+    """
+    Monthly price history for a commodity in a district (or one market) from
+    our own database — refreshed daily from data.gov.in by scheduler.py —
+    plus a deterministic forecast on the monthly averages.
+    """
+    years = max(1, min(years, 5))
+    try:
+        pool = get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT date_trunc('month', rep_date)::date AS month,
+                       MAX(cmdt_name) AS cmdt_name,
+                       CASE WHEN $3::int IS NULL THEN NULL ELSE MAX(market_name) END AS market_name,
+                       AVG(modal_price) AS price,
+                       MAX(rep_date) AS last_date
+                FROM agmarknet_historical
+                WHERE cmdt_id = $1 AND district_id = $2
+                  AND ($3::int IS NULL OR market_id = $3)
+                  AND rep_date >= CURRENT_DATE - make_interval(years => $4)
+                  AND modal_price > 0
+                GROUP BY 1
+                ORDER BY 1
+                """,
+                commodity_id, district_id, market_id, years,
+            )
+    except Exception as e:
+        logger.error(f"History query failed: {e}")
+        return HistoryResponse(success=False, error="Price history is temporarily unavailable")
+
+    if not rows:
+        return HistoryResponse(success=False, error="No price records for this selection yet")
+
+    series = [float(r["price"]) for r in rows]
+    history = [
+        HistoryRow(
+            rep_date=r["month"].strftime("%Y-%m-%d"),
+            cmdt_name=r["cmdt_name"],
+            market_name=r["market_name"],
+            model_price_wt=round(float(r["price"]), 2),
         )
+        for r in rows
+    ]
+    return HistoryResponse(
+        success=True,
+        historicalData=history,
+        forecast=generate_forecast(series, 4),
+        basePrice=round(series[-1], 2),
+        lastUpdated=max(r["last_date"] for r in rows).strftime("%Y-%m-%d"),
+    )
+
 
 @router.post("/crop-price", response_model=PredictResponse)
 async def predict_crop_price(req: PredictRequest):

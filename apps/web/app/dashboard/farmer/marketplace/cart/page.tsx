@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { ShoppingCart, Trash2, Plus, Minus, ArrowRight, ArrowLeft, Package, ShieldCheck } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getCart, updateCartItem, removeFromCart, CartItem } from '@/lib/marketplace/cart';
+import { useCheckoutQuote } from '@/lib/marketplace/quote';
+import CheckoutSummary from '@/components/CheckoutSummary';
 
 export default function CartPage() {
   const [items, setItems] = useState<CartItem[]>([]);
@@ -45,9 +47,7 @@ export default function CartPage() {
     }
   };
 
-  const subtotal = items.reduce((sum, item) => sum + (item.snapshot.price * item.quantity), 0);
-  const shipping = items.length > 0 ? 5000 : 0; // ₹50.00 flat for demo
-  const total = subtotal + shipping;
+  const { quote, error: quoteError, loading: quoting } = useCheckoutQuote(items);
 
   if (loading) {
     return (
@@ -157,23 +157,8 @@ export default function CartPage() {
             <div className="bg-white rounded-[2.5rem] border border-[#eae6de] p-8 sticky top-24 shadow-2xl shadow-black/5">
               <h3 className="text-xl font-serif font-bold text-text-dark mb-8">Order Summary</h3>
               
-              <div className="space-y-4 mb-8">
-                <div className="flex justify-between text-sm">
-                  <span className="text-text-muted font-bold uppercase tracking-wider text-[10px]">Subtotal</span>
-                  <span className="text-text-dark font-bold">₹{subtotal / 100}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-text-muted font-bold uppercase tracking-wider text-[10px]">Shipping</span>
-                  <span className="text-text-dark font-bold">₹{shipping / 100}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-text-muted font-bold uppercase tracking-wider text-[10px]">Taxes (GST 18%)</span>
-                  <span className="text-text-dark font-bold">Included</span>
-                </div>
-                <div className="pt-4 border-t border-[#f8f7f4] flex justify-between items-center">
-                  <span className="text-text-dark font-serif font-bold text-lg">Total Amount</span>
-                  <span className="text-brand-green font-bold text-2xl">₹{total / 100}</span>
-                </div>
+              <div className="mb-8">
+                <CheckoutSummary quote={quote} error={quoteError} loading={quoting} />
               </div>
 
               <Link

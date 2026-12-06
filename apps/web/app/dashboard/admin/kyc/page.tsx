@@ -22,7 +22,10 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080';
 const fetcher = (url: string) => fetch(url, { credentials: 'include' }).then(r => r.json()).then(d => d.data);
 
 export default function KycQueuePage() {
-  const { data: queue, mutate, isLoading } = useSWR(`${API}/auth/admin/kyc-queue`, fetcher);
+  const [search, setSearch] = useState('');
+  const [role, setRole] = useState('');
+  const query = new URLSearchParams({ ...(search.trim() ? { search: search.trim() } : {}), ...(role ? { role } : {}) });
+  const { data: queue, mutate, isLoading } = useSWR(`${API}/auth/admin/kyc-queue?${query}`, fetcher);
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [deciding, setDeciding] = useState(false);
   const [reason, setReason] = useState('');
@@ -61,14 +64,21 @@ export default function KycQueuePage() {
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
             <input 
               type="text" 
-              placeholder="Search by name, email or company..." 
+              placeholder="Search by name, email, company or phone..." 
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-12 pr-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-xs font-bold focus:ring-2 focus:ring-slate-900/5 focus:bg-white outline-none transition-all"
             />
          </div>
          <div className="flex items-center gap-3 w-full md:w-auto">
-            <button className="flex-1 md:flex-none flex items-center justify-center gap-2 px-6 py-4 bg-white border border-slate-200 rounded-2xl text-xs font-black uppercase tracking-widest text-slate-600 hover:bg-slate-50 transition-all">
-               <Filter className="w-4 h-4" /> Filter
-            </button>
+            <label className="flex-1 md:flex-none flex items-center gap-2 px-5 py-2 bg-white border border-slate-200 rounded-2xl text-xs font-black uppercase tracking-widest text-slate-600">
+               <Filter className="w-4 h-4" />
+               <select aria-label="Filter by role" value={role} onChange={(e) => setRole(e.target.value)} className="bg-transparent py-2 outline-none uppercase tracking-widest">
+                 <option value="">All</option>
+                 <option value="farmer">Farmers</option>
+                 <option value="supplier">Suppliers</option>
+               </select>
+            </label>
             <div className="px-6 py-4 bg-slate-900 text-white rounded-2xl text-xs font-black uppercase tracking-widest shadow-xl shadow-slate-900/10">
                Queue Size: {queue?.total || 0}
             </div>
@@ -131,7 +141,7 @@ export default function KycQueuePage() {
                     </div>
                   </td>
                   <td className="px-8 py-6">
-                    <button className="flex items-center gap-2 text-blue-500 hover:text-blue-700 transition-colors text-[10px] font-black uppercase tracking-widest">
+                    <button onClick={() => setSelectedUser(user)} className="flex items-center gap-2 text-blue-500 hover:text-blue-700 transition-colors text-[10px] font-black uppercase tracking-widest">
                        <Eye className="w-4 h-4" /> View Docs
                     </button>
                   </td>
@@ -165,7 +175,7 @@ export default function KycQueuePage() {
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-4xl bg-white rounded-[3rem] shadow-2xl z-[101] overflow-hidden border border-slate-200"
+              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-[3rem] shadow-2xl z-[101] border border-slate-200"
             >
               <div className="p-12">
                  <div className="flex justify-between items-start mb-10">
@@ -186,45 +196,7 @@ export default function KycQueuePage() {
                     </button>
                  </div>
 
-                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 mb-12">
-                    <div className="space-y-6">
-                       <h3 className="text-sm font-black text-slate-900 uppercase tracking-widest border-b border-slate-100 pb-4">Identity Verification</h3>
-                       <div className="aspect-[4/3] bg-slate-100 rounded-3xl overflow-hidden relative group border border-slate-200">
-                          <img 
-                            src="https://images.unsplash.com/photo-1621252179027-94459d278660?auto=format&fit=crop&q=80&w=800" 
-                            alt="Document Placeholder" 
-                            className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500"
-                          />
-                          <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center">
-                             <button className="px-6 py-3 bg-white rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2">
-                                <ExternalLink className="w-4 h-4" /> Full View
-                             </button>
-                          </div>
-                          <div className="absolute bottom-4 left-4 px-3 py-1 bg-white/90 backdrop-blur-md rounded-lg text-[10px] font-black uppercase tracking-widest border border-slate-200">
-                             Aadhaar Front
-                          </div>
-                       </div>
-                    </div>
-
-                    <div className="space-y-6">
-                       <h3 className="text-sm font-black text-slate-900 uppercase tracking-widest border-b border-slate-100 pb-4">Asset / Business Verification</h3>
-                       <div className="aspect-[4/3] bg-slate-100 rounded-3xl overflow-hidden relative group border border-slate-200">
-                          <img 
-                            src="https://images.unsplash.com/photo-1586717791821-3f44a563dc4c?auto=format&fit=crop&q=80&w=800" 
-                            alt="Document Placeholder" 
-                            className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-500"
-                          />
-                          <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center">
-                             <button className="px-6 py-3 bg-white rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2">
-                                <ExternalLink className="w-4 h-4" /> Full View
-                             </button>
-                          </div>
-                          <div className="absolute bottom-4 left-4 px-3 py-1 bg-white/90 backdrop-blur-md rounded-lg text-[10px] font-black uppercase tracking-widest border border-slate-200">
-                             {selectedUser.role === 'farmer' ? 'RTC / Land Record' : 'GST / Trade License'}
-                          </div>
-                       </div>
-                    </div>
-                 </div>
+                 <KycDocuments user={selectedUser} />
 
                  <div className="space-y-4 mb-10">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Administrative Note / Rejection Reason</label>
@@ -265,6 +237,107 @@ export default function KycQueuePage() {
           </>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+function DocTile({ label, url }: { label: string; url?: string | null }) {
+  const [broken, setBroken] = useState(false);
+  const isPdf = !!url && /\.pdf(\?|$)/i.test(url);
+  return (
+    <div className="space-y-3">
+      <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{label}</p>
+      <div className="aspect-[4/3] bg-slate-100 rounded-3xl overflow-hidden relative border border-slate-200 flex items-center justify-center">
+        {!url ? (
+          <p className="text-xs font-bold text-red-500">Not uploaded</p>
+        ) : isPdf || broken ? (
+          <a href={url} target="_blank" rel="noreferrer" className="px-6 py-3 bg-white rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2 border border-slate-200">
+            <ExternalLink className="w-4 h-4" /> Open document
+          </a>
+        ) : (
+          <a href={url} target="_blank" rel="noreferrer" className="block w-full h-full group" title="Open full size">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={url} alt={label} onError={() => setBroken(true)} className="w-full h-full object-contain bg-white" />
+            <span className="absolute bottom-3 right-3 px-3 py-1 bg-white/90 rounded-lg text-[10px] font-black uppercase tracking-widest border border-slate-200 flex items-center gap-1">
+              <ExternalLink className="w-3 h-3" /> Full view
+            </span>
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Fact({ k, v, warn }: { k: string; v?: React.ReactNode; warn?: boolean }) {
+  return (
+    <div className="flex justify-between gap-4 py-2 text-xs border-b border-slate-100">
+      <span className="text-slate-400 font-bold uppercase tracking-widest">{k}</span>
+      <span className={`font-bold text-right ${warn ? 'text-red-600' : 'text-slate-900'}`}>{v || '—'}</span>
+    </div>
+  );
+}
+
+/** The applicant's real documents (short-lived signed links) and extracted details. */
+function KycDocuments({ user }: { user: any }) {
+  const service = user.role === 'supplier' ? 'supplier' : 'farmer';
+  const { data: p, isLoading, error } = useSWR(`${API}/${service}/${user.id}/kyc`, fetcher);
+
+  if (isLoading) return <div className="h-64 mb-12 bg-slate-50 rounded-3xl animate-pulse" />;
+  if (error || !p) {
+    return <p className="mb-12 p-6 rounded-2xl bg-red-50 text-red-700 text-sm font-bold">Could not load this applicant&apos;s documents. Do not approve without reviewing them.</p>;
+  }
+
+  if (service === 'farmer') {
+    const norm = (x?: string | null) => (x ?? '').toLowerCase().replace(/[^a-z]/g, '');
+    const namesDiffer = !!p.nameEnglish && !!p.rtcOwnerName && norm(p.nameEnglish) !== norm(p.rtcOwnerName);
+    return (
+      <div className="mb-12 space-y-8">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <DocTile label="Aadhaar" url={p.aadhaarCloudUrl} />
+          <DocTile label="RTC / land record" url={p.rtcCloudUrl} />
+          <DocTile label="Land sketch" url={p.landSketchUrl} />
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-12">
+          <div>
+            <Fact k="Name on Aadhaar" v={p.nameEnglish ?? p.nameDisplay} />
+            <Fact k="Owner on RTC" v={p.rtcOwnerName} warn={namesDiffer} />
+            <Fact k="Aadhaar checksum" v={p.aadhaarVerified ? 'Valid' : 'Not verified'} warn={!p.aadhaarVerified} />
+            <Fact k="Date of birth" v={p.dob} />
+          </div>
+          <div>
+            <Fact k="Survey no." v={[p.surveyNumber, p.hissaNumber].filter(Boolean).join('/')} />
+            <Fact k="Village" v={[p.village, p.hobli, p.taluk].filter(Boolean).join(', ')} />
+            <Fact k="District" v={p.district} />
+            <Fact k="Extent" v={p.totalExtentAcres != null ? `${Number(p.totalExtentAcres).toFixed(2)} acres` : p.totalExtentRaw} />
+          </div>
+        </div>
+        {namesDiffer && (
+          <p className="text-xs font-bold text-red-600">The Aadhaar name and the RTC owner name do not match — check the documents carefully.</p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mb-12 space-y-8">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <DocTile label="Owner ID proof" url={p.ownerIdProofUrl} />
+        <DocTile label="GST certificate" url={p.gstCertUrl} />
+        <DocTile label="Trade licence" url={p.tradeLicenseUrl} />
+        <DocTile label="Business certificate" url={p.businessCertUrl} />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-12">
+        <div>
+          <Fact k="Company" v={p.companyName} />
+          <Fact k="GSTIN" v={p.gstNumber} />
+          <Fact k="Business type" v={p.businessType} />
+        </div>
+        <div>
+          <Fact k="Years operating" v={p.yearsInOperation} />
+          <Fact k="Phone" v={p.phone} />
+          <Fact k="Categories" v={(p.productCategories ?? []).join(', ')} />
+        </div>
+      </div>
     </div>
   );
 }

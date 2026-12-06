@@ -39,9 +39,18 @@ async def init_db():
                 group_id INT,
                 state_id INT DEFAULT 16,
                 modal_price FLOAT,
-                arrival_qty FLOAT,
-                UNIQUE(rep_date, cmdt_id, market_id)
+                arrival_qty FLOAT
             );
+            -- One row per commodity, district and market per day. The bundled
+            -- history is district-level (market_id = 0), so the district must be
+            -- part of the key; the original (date, commodity, market) key kept
+            -- only one district per commodity per day.
+            ALTER TABLE agmarknet_historical
+                DROP CONSTRAINT IF EXISTS agmarknet_historical_rep_date_cmdt_id_market_id_key;
+            CREATE UNIQUE INDEX IF NOT EXISTS agmarknet_historical_uniq
+                ON agmarknet_historical (rep_date, cmdt_id, district_id, market_id);
+            CREATE INDEX IF NOT EXISTS agmarknet_historical_lookup
+                ON agmarknet_historical (cmdt_id, district_id, rep_date);
             CREATE TABLE IF NOT EXISTS schemes (
                 id SERIAL PRIMARY KEY,
                 name VARCHAR NOT NULL,
