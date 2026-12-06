@@ -170,28 +170,55 @@ _last_scrape_attempt: Optional[datetime] = None
 def _scrape_sources() -> list:
     """Blocking Selenium work — run in a worker thread."""
     from bs4 import BeautifulSoup
+    from urllib.parse import urljoin
+    import time
     from browser import chrome
 
     sources = [
         {"url": "https://pmkisan.gov.in/", "state": None, "ministry": "Ministry of Agriculture"},
-        {"url": "https://agricoop.nic.in/en/schemes-programmes", "state": None, "ministry": "Ministry of Agriculture & Farmers Welfare"},
+        # agricoop.nic.in was retired; the ministry is now at agriwelfare.gov.in
+        {"url": "https://agriwelfare.gov.in/offerings/schemes-services", "state": None, "ministry": "Ministry of Agriculture & Farmers Welfare"},
         {"url": "https://raitamitra.karnataka.gov.in/", "state": "Karnataka", "ministry": "Karnataka Agriculture Dept"},
     ]
-    keywords = ['scheme', 'yojana', 'mission', 'krishi', 'ಗೌರವ']
+    # Hindi too: agriwelfare.gov.in serves some list entries untranslated
+    keywords = ['scheme', 'yojana', 'mission', 'krishi', 'ಗೌರವ', 'योजना', 'मिशन']
     found: dict = {}
     with chrome(wait_seconds=5) as driver:
         for source in sources:
             try:
                 driver.get(source["url"])
-                soup = BeautifulSoup(driver.page_source, 'lxml')
+                # Some portals (agriwelfare.gov.in) render their lists with
+                # JavaScript after load: wait (up to ~10 s) until the number of
+                # scheme links stops growing, so we don't read a half-built list
+                prev = -1
+                for _ in range(20):
+                    soup = BeautifulSoup(driver.page_source, 'lxml')
+                    n = sum(1 for a in soup.find_all('a') if any(k in a.get_text(strip=True).lower() for k in keywords))
+                    if n and n == prev:
+                        break
+                    prev = n
+                    time.sleep(1)
                 for link in soup.find_all('a', href=True):
                     text = link.get_text(strip=True)
                     if len(text) < 10 or len(text) > 200:
                         continue
-                    if any(k.lower() in text.lower() for k in keywords):
-                        href = link['href']
-                        full_url = href if href.startswith('http') else source["url"].rstrip('/') + '/' + href.lstrip('/')
-                        found[(text, full_url)] = {
+                    low = text.lower()
+                    href = link['href']
+                    # Skip page furniture: duplicate "View more" buttons, external-site
+                    # notices ("opens in new window"), and in-page anchors (#About)
+                    if href.startswith('#') or '#' in href and href.split('#')[0] in ('', '/'):
+                        continue
+                    if low.startswith('view more') or text.startswith('अधिक देखें') or 'opens external' in low or 'ಹೊಸ ವಿಂಡೋ' in text:
+                        continue
+                    if any(k.lower() in low for k in keywords):
+                        full_url = urljoin(source["url"], href)
+                        if full_url.rstrip('/') == source["url"].rstrip('/'):
+                            continue  # the page's own nav link
+                        # One entry per page; prefer the English name if both appear
+                        prev_entry = found.get(full_url)
+                        if prev_entry and prev_entry["name"].isascii() and not text.isascii():
+                            continue
+                        found[full_url] = {
                             "name": text,
                             "sourceUrl": full_url,
                             "state": source["state"],

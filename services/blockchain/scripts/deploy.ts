@@ -11,6 +11,22 @@ import path from 'path';
  * Optional: EXTRA_RELAYERS=0xabc...,0xdef...  → extra relayer wallets (one per
  * blockchain-service replica, so replicas never fight over the same nonce).
  */
+async function feeOverrides() {
+  const block = await ethers.provider.getBlock('latest');
+  const baseFee = block?.baseFeePerGas ?? 0n;
+  let tip: bigint;
+  try {
+    tip = BigInt(await ethers.provider.send('eth_maxPriorityFeePerGas', []));
+  } catch {
+    tip = ethers.parseUnits('30', 'gwei');
+  }
+  const minTip = network.name === 'hardhat' || network.name === 'localhost' ? 0n : ethers.parseUnits('30', 'gwei');
+  if (tip < minTip) tip = minTip;
+  // +25 % headroom on the tip; max fee covers two base-fee doublings
+  tip = (tip * 125n) / 100n;
+  return { maxPriorityFeePerGas: tip, maxFeePerGas: baseFee * 2n + tip };
+}
+
 async function main() {
   const [deployer] = await ethers.getSigners();
   const net = await ethers.provider.getNetwork();
@@ -25,15 +41,20 @@ async function main() {
     throw new Error('Deployer has 0 balance. Get free Amoy POL from https://faucet.polygon.technology/');
   }
 
+  // Polygon enforces a minimum priority fee (~25 gwei); ethers' default tip is
+  // far below it, so a deploy would sit in the mempool forever. Ask the node.
+  const fees = await feeOverrides();
+  console.log('   Tip     :', ethers.formatUnits(fees.maxPriorityFeePerGas, 'gwei'), 'gwei');
+
   const Factory = await ethers.getContractFactory('LandAgreementRegistry');
-  const contract = await Factory.deploy();
+  const contract = await Factory.deploy(fees);
   await contract.waitForDeployment();
   const address = await contract.getAddress();
   const tx = contract.deploymentTransaction();
   const receipt = await tx?.wait();
 
   for (const r of (process.env.EXTRA_RELAYERS ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
-    await (await contract.setRelayer(r, true)).wait();
+    await (await contract.setRelayer(r, true, await feeOverrides())).wait();
     console.log('   + relayer', r);
   }
 

@@ -39,7 +39,7 @@ const fastify = Fastify({ logger: true, trustProxy: true });
 
 const NETWORK = process.env.BLOCKCHAIN_NETWORK ?? 'amoy';
 const CHAIN = NETWORK === 'localhost' ? hardhat : NETWORK === 'polygon' ? polygon : polygonAmoy;
-const RPC_URL = process.env.BLOCKCHAIN_RPC_URL ?? (NETWORK === 'localhost' ? 'http://127.0.0.1:8545' : 'https://rpc-amoy.polygon.technology');
+const RPC_URL = process.env.BLOCKCHAIN_RPC_URL ?? (NETWORK === 'localhost' ? 'http://127.0.0.1:8545' : 'https://polygon-amoy-bor-rpc.publicnode.com');
 const PRIVATE_KEY = process.env.BLOCKCHAIN_ADMIN_PRIVATE_KEY as Hex | undefined;
 const CONTRACT_ADDRESS = (process.env.BLOCKCHAIN_CONTRACT_ADDRESS || undefined) as Hex | undefined;
 const PINATA_JWT = process.env.PINATA_JWT;
@@ -92,7 +92,12 @@ async function writeAndWait(functionName: 'createAgreement' | 'signAgreement' | 
     const { request } = await publicClient.simulateContract({
       address: CONTRACT_ADDRESS!, abi, functionName, args: args as any, account,
     });
-    const hash = await walletClient.writeContract(request);
+    // A bare estimate leaves no margin: an Amoy signAgreement used 100% of its
+    // estimated limit and reverted out of gas. +30% headroom; unused gas isn't charged.
+    const estimate = await publicClient.estimateContractGas({
+      address: CONTRACT_ADDRESS!, abi, functionName, args: args as any, account,
+    });
+    const hash = await walletClient.writeContract({ ...request, gas: (estimate * 13n) / 10n } as any);
     const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 120_000 });
     if (receipt.status !== 'success') throw new Error('Transaction reverted');
     return receipt;
@@ -409,7 +414,17 @@ async function start() {
 
     const now = Math.floor(Date.now() / 1000);
     const start = Math.max(d.startTimestamp ?? now, now - 3600);
-    const end = d.durationMonths ? start + d.durationMonths * 30 * 86400 : (d.endTimestamp ?? 0);
+    // Calendar months (12 months from 6 Dec ends on 6 Dec), not 30-day blocks
+    const addMonths = (ts: number, months: number) => {
+      const dt = new Date(ts * 1000);
+      const day = dt.getUTCDate();
+      dt.setUTCDate(1);
+      dt.setUTCMonth(dt.getUTCMonth() + months);
+      const lastDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+      dt.setUTCDate(Math.min(day, lastDay)); // 31 Jan + 1 month → 28/29 Feb
+      return Math.floor(dt.getTime() / 1000);
+    };
+    const end = d.durationMonths ? addMonths(start, d.durationMonths) : (d.endTimestamp ?? 0);
     if (end <= start) return reply.status(400).send({ success: false, error: 'Invalid agreement period' });
 
     const terms = { share1: d.farmer1SharePercent, start, end };
@@ -444,8 +459,16 @@ async function start() {
       }
       if (!agreementId) throw new Error('AgreementCreated event not found');
 
-      // The proposer has just re-authenticated → record their signature too
-      await writeAndWait('signAgreement', [agreementId, p1.userId]);
+      // The proposer has just re-authenticated → record their signature too.
+      // The agreement already exists on-chain at this point, so a failure here
+      // must not be reported as "not created": they can sign it from the list.
+      let proposerSigned = true;
+      try {
+        await writeAndWait('signAgreement', [agreementId, p1.userId]);
+      } catch (err: any) {
+        proposerSigned = false;
+        fastify.log.error({ err, agreementId }, 'proposer signature failed after create');
+      }
 
       await publish('land.agreement.created', {
         userId: p2.userId,
@@ -464,6 +487,7 @@ async function start() {
           network: CHAIN.name,
           documentCid: cid,
           documentUrl: `${PINATA_GATEWAY}/ipfs/${cid}`,
+          proposerSigned,
         },
       });
     } catch (err: any) {
@@ -521,7 +545,21 @@ async function start() {
     if (pwErr) return reply.status(401).send({ success: false, error: pwErr });
 
     try {
-      const receipt = await writeAndWait('revokeAgreement', [id.data as Hex, req.user.sub, String(reason ?? '').slice(0, 200)]);
+      const why = String(reason ?? '').slice(0, 200);
+      const receipt = await writeAndWait('revokeAgreement', [id.data as Hex, req.user.sub, why]);
+      // Tell the other party; previously only signing notified them
+      try {
+        const agreement = await readAgreement(id.data as Hex);
+        const other = agreement.farmer1UserId === req.user.sub ? agreement.farmer2UserId : agreement.farmer1UserId;
+        await publish('land.agreement.revoked', {
+          userId: other,
+          agreementId: id.data,
+          subject: 'Land agreement revoked',
+          body: `Your partner revoked the land integration agreement${why ? `. Reason: ${why}` : '.'}`,
+        });
+      } catch (err: any) {
+        fastify.log.warn({ err: err?.message }, 'revoke notification failed (non-fatal)');
+      }
       return reply.send({ success: true, data: { txHash: receipt.transactionHash } });
     } catch (err: any) {
       return reply.status(400).send({ success: false, error: chainError(err) });

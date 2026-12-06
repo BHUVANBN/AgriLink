@@ -1,9 +1,10 @@
 import { PrismaClient } from '../../prisma/client/index.js';
+import { databaseUrl } from '@agrilink/platform';
 
 export const prisma = new PrismaClient({
   datasources: {
     db: {
-      url: process.env.DATABASE_URL_NOTIFICATION
+      url: databaseUrl(process.env.DATABASE_URL_NOTIFICATION)
     }
   }
 });

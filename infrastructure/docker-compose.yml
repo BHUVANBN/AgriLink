@@ -119,7 +119,7 @@ services:
       - |
         for t in user.registered kyc.submitted kyc.approved kyc.rejected audit.log \
                  order.placed order.status.updated notification.send system.broadcast \
-                 land.agreement.created land.agreement.signed \
+                 land.agreement.created land.agreement.signed land.agreement.revoked \
                  product.rating.updated review.created; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
             --topic "$$t" --partitions 3 --replication-factor 1
@@ -165,10 +165,12 @@ services:
     restart: unless-stopped
     env_file: ../.env
     environment:
-      GOOGLE_APPLICATION_CREDENTIALS: /app/gcp-service-account.json
+      # Optional: put a Google Vision key at infrastructure/secrets/gcp-service-account.json
+      GOOGLE_APPLICATION_CREDENTIALS: /app/secrets/gcp-service-account.json
       REDIS_URL: redis://redis:6379
+      KAFKA_BROKERS: kafka:9092
     volumes:
-      - ./gcp-service-account.json:/app/gcp-service-account.json:ro
+      - ./secrets:/app/secrets:ro
     networks: [agrilink-net]
     ports: ["127.0.0.1:4006:4006"]
     shm_size: 1gb                             # headless Chromium

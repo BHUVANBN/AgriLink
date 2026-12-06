@@ -15,7 +15,7 @@ import { reviewRoutes, marketplaceAdminRoutes } from './routes/reviews.js';
 import { communityRoutes, settleExpiredDeals } from './routes/community.js';
 import { wishlistRoutes } from './routes/wishlist.js';
 import { startConsumer, disconnectKafka, initOutbox } from './services/kafka.js';
-import { registerMetrics } from '@agrilink/platform';
+import { registerMetrics, databaseUrl } from '@agrilink/platform';
 import FastifyJwt from '@fastify/jwt';
 import FastifyCookie from '@fastify/cookie';
 import { makeAuthMiddleware, requireRole } from '@agrilink/auth-middleware';
@@ -38,7 +38,7 @@ const fastify = Fastify({
 const prisma = new PrismaClient({
   datasources: {
     db: {
-      url: process.env.DATABASE_URL_MARKETPLACE
+      url: databaseUrl(process.env.DATABASE_URL_MARKETPLACE)
     }
   }
 });

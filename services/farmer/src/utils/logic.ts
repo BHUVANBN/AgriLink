@@ -72,6 +72,20 @@ export function levenshtein(a: string, b: string): number {
 export function parseExtentToAcres(raw: string): number {
   if (!raw) return 0;
   const s = String(raw).toLowerCase();
+
+  // 0. Worded form from OCR / Bhoomi: "2 Acre 10 Gunta", "2 acres 10 guntas 4 annas",
+  //    "೨ ಎಕರೆ ೧೦ ಗುಂಟೆ" (Kannada digits normalised first). 1 acre = 40 guntas = 640 annas.
+  const ascii = s.replace(/[೦-೯]/g, (d) => String(d.charCodeAt(0) - 0x0ce6));
+  const unit = (re: RegExp) => {
+    const m = ascii.match(re);
+    return m ? parseFloat(m[1]) : null;
+  };
+  const acresW = unit(/(\d+(?:\.\d+)?)\s*(?:acres?|ac\b|ಎಕರೆ)/);
+  const guntasW = unit(/(\d+(?:\.\d+)?)\s*(?:guntas?|gunte|gts?\b|ಗುಂಟೆ)/);
+  const annasW = unit(/(\d+(?:\.\d+)?)\s*(?:annas?|ಆಣೆ)/);
+  if (acresW !== null || guntasW !== null || annasW !== null) {
+    return parseFloat(((acresW ?? 0) + (guntasW ?? 0) / 40 + (annasW ?? 0) / 640).toFixed(3));
+  }
   
   // 1. Hectares (Ha) -> Acres conversion
   if (s.includes('ha')) {

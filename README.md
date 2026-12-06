@@ -130,13 +130,18 @@ make ci              # all of the above
    - `DATA_GOV_IN_API_KEY` (free, from data.gov.in) for daily mandi prices
 4. **Create tables:** `make db-migrate`
 5. **Start:** `make up-https`. Caddy obtains certificates automatically.
-6. **Seed price history (once):** `docker compose -f infrastructure/docker-compose.yml --env-file .env exec ml-service python -I scripts/import_agmarknet_to_postgres.py`
+6. **Seed price history (once)** — the data folder is kept out of the image, so mount it for this one run:
+   ```bash
+   docker compose -f infrastructure/docker-compose.yml --env-file .env run --rm --no-deps \
+     -v "$PWD/services/ml_service/data:/app/data:ro" ml-service python -I scripts/import_agmarknet_to_postgres.py
+   ```
 7. **Razorpay webhook:** add `https://api.example.com/marketplace/payment/webhook` with events `payment.captured` and `order.paid`.
 
 ### Crop prices
 
 - History: Karnataka Agmarknet data for 2022–2026 ships in `services/ml_service/data/` and is loaded once (step 6 above).
 - Daily updates: the old `api.agmarknet.gov.in` API has been retired, so the ML service pulls the day's mandi prices from data.gov.in at 19:30 IST (`mandi_feed.py`, scheduled in `scheduler.py`) and then sends farmers an in-app digest of the week's biggest price rises. An admin can trigger a refresh with `POST /ml/predict/refresh`.
+- Gaps (days the service was down, or between the bundled history and setup): `docker compose -f infrastructure/docker-compose.yml --env-file .env exec ml-service python -I scripts/backfill_mandi_history.py` fills from the day after the last stored date, skipping days already present, so it can be re-run. It is slow on the public sample key (10 rows per request); a personal data.gov.in key makes it ~90× faster.
 - The prices page reads `GET /ml/predict/history` (monthly averages + a 4-month forecast) — the browser never calls government APIs directly.
 
 ### Scaling

@@ -26,7 +26,7 @@ RESOURCE_ID = os.getenv("DATA_GOV_IN_RESOURCE_ID", "9ef84268-d588-465a-a308-a864
 API_URL = f"https://api.data.gov.in/resource/{RESOURCE_ID}"
 STATE = "Karnataka"
 PAGE_SIZE = 1000
-MAX_PAGES = 50
+MAX_PAGES = 300  # sample key: 10 rows/page
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -112,29 +112,61 @@ def _price(v) -> Optional[float]:
         return None
 
 
+async def _get_page(client, params: dict, attempts: int = 3, url: str = API_URL):
+    """data.gov.in is slow and flaky; retry a page before giving up on it."""
+    import asyncio
+
+    for attempt in range(1, attempts + 1):
+        try:
+            res = await client.get(url, params=params)
+            if res.status_code in (429, 500, 502, 503, 504):
+                raise RuntimeError(f"HTTP {res.status_code}")
+            res.raise_for_status()
+            return res.json()
+        except Exception as e:
+            if attempt == attempts:
+                logger.warning("Mandi feed page at offset %s failed: %s", params.get("offset"), e)
+                return None
+            await asyncio.sleep(2 * attempt)
+
+
 async def _fetch_all(api_key: str) -> list[dict]:
+    """
+    Pages by the `total` the API reports. The public sample key caps every
+    page at 10 rows whatever `limit` asks for, so page size can't be trusted.
+    """
     import httpx
 
     records: list[dict] = []
-    async with httpx.AsyncClient(timeout=60) as client:
+    # data.gov.in's firewall stalls requests identifying as python-httpx
+    headers = {"User-Agent": "AgriLink/1.0 (mandi price sync)", "Accept": "application/json"}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=15), headers=headers) as client:
         for filt in ("filters[state.keyword]", "filters[state]"):
             records.clear()
-            for page in range(MAX_PAGES):
+            total = None
+            for _ in range(MAX_PAGES):
                 params = {
                     "api-key": api_key,
                     "format": "json",
                     "limit": PAGE_SIZE,
-                    "offset": page * PAGE_SIZE,
+                    "offset": len(records),
                     filt: STATE,
                 }
-                res = await client.get(API_URL, params=params)
-                res.raise_for_status()
-                body = res.json()
+                body = await _get_page(client, params)
+                if body is None:  # page kept failing: keep what we have
+                    break
                 batch = body.get("records") or []
+                if total is None:
+                    try:
+                        total = int(body.get("total") or 0)
+                    except (TypeError, ValueError):
+                        total = 0
                 records.extend(batch)
-                if len(batch) < PAGE_SIZE:
+                if not batch or (total and len(records) >= total):
                     break
             if records:
+                if total and len(records) < total:
+                    logger.warning("Mandi feed: fetched %d of %d rows (page cap reached)", len(records), total)
                 return records
     return records
 
@@ -168,6 +200,52 @@ def parse_records(records: list[dict], catalogue: _Catalogue) -> tuple[list[tupl
     return rows, skipped
 
 
+async def store_rows(pool, rows: list[tuple]) -> None:
+    if not rows:
+        return
+    async with pool.acquire() as conn:
+        await conn.executemany(
+            """
+            INSERT INTO agmarknet_historical
+                (rep_date, cmdt_name, cmdt_id, market_name, market_id, district_name, district_id, group_id, modal_price)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (rep_date, cmdt_id, district_id, market_id) DO UPDATE SET modal_price = EXCLUDED.modal_price
+            """,
+            rows,
+        )
+
+
+# The "current daily price" feed only holds today. Past days come from the
+# variety-wise historical dataset, filterable by date (Title_Case field names).
+HISTORY_RESOURCE_ID = os.getenv("DATA_GOV_IN_HISTORY_RESOURCE_ID", "35985678-0d79-46b4-9ed6-6f13308a1d24")
+
+
+async def fetch_day(client, api_key: str, day) -> Optional[list[dict]]:
+    """All Karnataka rows for one past date, or None if a page kept failing."""
+    url = f"https://api.data.gov.in/resource/{HISTORY_RESOURCE_ID}"
+    records: list[dict] = []
+    total = None
+    for _ in range(MAX_PAGES):
+        params = {
+            "api-key": api_key,
+            "format": "json",
+            "limit": PAGE_SIZE,
+            "offset": len(records),
+            "filters[State]": STATE,
+            "filters[Arrival_Date]": day.strftime("%d/%m/%Y"),
+        }
+        body = await _get_page(client, params, url=url)
+        if body is None:
+            return None
+        batch = body.get("records") or []
+        if total is None:
+            total = int(body.get("total") or 0)
+        records.extend(batch)
+        if not batch or len(records) >= total:
+            break
+    return records
+
+
 async def refresh_mandi_prices(pool) -> dict:
     api_key = os.getenv("DATA_GOV_IN_API_KEY")
     if not api_key:
@@ -176,16 +254,6 @@ async def refresh_mandi_prices(pool) -> dict:
 
     records = await _fetch_all(api_key)
     rows, skipped = parse_records(records, _get_catalogue())
-    if rows:
-        async with pool.acquire() as conn:
-            await conn.executemany(
-                """
-                INSERT INTO agmarknet_historical
-                    (rep_date, cmdt_name, cmdt_id, market_name, market_id, district_name, district_id, group_id, modal_price)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                ON CONFLICT (rep_date, cmdt_id, district_id, market_id) DO UPDATE SET modal_price = EXCLUDED.modal_price
-                """,
-                rows,
-            )
+    await store_rows(pool, rows)
     logger.info("Mandi refresh: %d raw rows, %d stored, %d unmatched", len(records), len(rows), skipped)
     return {"fetched": len(records), "stored": len(rows), "unmatched": skipped}

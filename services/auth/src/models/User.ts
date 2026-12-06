@@ -1,11 +1,12 @@
 import '../config.js';
+import { databaseUrl } from '@agrilink/platform';
 import { PrismaClient } from '../../prisma/client/index.js';
 import { syncAuthState } from '../services/redis.service.js';
 
 const basePrisma = new PrismaClient({
   datasources: {
     db: {
-      url: process.env.DATABASE_URL_AUTH
+      url: databaseUrl(process.env.DATABASE_URL_AUTH)
     }
   }
 });

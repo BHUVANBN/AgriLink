@@ -1,0 +1,11 @@
+{
+  "contract": "LandAgreementRegistry",
+  "version": 2,
+  "contractAddress": "0xA00B8b207363d5Be8312750e2D7Bfa8E572C0B0A",
+  "network": "amoy",
+  "chainId": 80002,
+  "deployedAt": "2026-12-06T17:52:46.849Z",
+  "deployedBy": "0x1E9dA17ce1A81ada079a602d50e5944557D10404",
+  "txHash": "0x33b06b0306d117b6a19b0f674a84d9790b08f10f5cdf36e103f9942e8d6c19ef",
+  "blockNumber": 54756741
+}

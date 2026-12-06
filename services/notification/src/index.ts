@@ -151,6 +151,7 @@ const TOPICS = [
   'kyc.rejected',
   'land.agreement.created',
   'land.agreement.signed',
+  'land.agreement.revoked',
   'notification.send',
   'user.registered',
   'system.broadcast',

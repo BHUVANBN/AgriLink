@@ -9,7 +9,7 @@ import FastifyRateLimit from '@fastify/rate-limit';
 import { makeAuthMiddleware, requireRole, requireInternalKey } from '@agrilink/auth-middleware';
 import { v2 as cloudinary } from 'cloudinary';
 import { Kafka } from 'kafkajs';
-import { createOutbox, registerMetrics, superviseConsumer } from '@agrilink/platform';
+import { createOutbox, registerMetrics, superviseConsumer, databaseUrl } from '@agrilink/platform';
 import { z } from 'zod';
 import { PrismaClient, Prisma } from '../prisma/client/index.js';
 import { Redis } from 'ioredis';
@@ -22,7 +22,7 @@ import { computeNameMatchConfidence, parseExtentToAcres, bestOwnerMatch, AUTO_AP
 const prisma = new PrismaClient({
   datasources: {
     db: {
-      url: process.env.DATABASE_URL_FARMER
+      url: databaseUrl(process.env.DATABASE_URL_FARMER)
     }
   }
 });
@@ -242,10 +242,16 @@ const ALLOWED_DOC_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 await fastify.register(async (app) => {
   app.get('/health', async () => ({ status: 'ok', service: 'farmer' }));
 
+  // Farmer routes are for farmers only: otherwise any logged-in supplier gets a
+  // farmer profile created on first call and could upload KYC documents and
+  // enter land agreements. (/:userId/kyc has its own admin-or-self check;
+  // /weather is harmless for any signed-in user.)
+  const farmerOnly = [(fastify as any).authenticate, requireRole('farmer')];
+
   // ─ Profile ────────────────────────────────────────────────
 
   // BUG-028 fix: returns real data, no hardcoded stats
-  app.get('/profile', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.get('/profile', { preHandler: farmerOnly }, async (req: any, reply) => {
     // Upsert on read to handle any missed Kafka events (Lazy Init)
     const profile = await prisma.farmerProfile.upsert({
        where: { userId: req.user.sub },
@@ -344,7 +350,7 @@ await fastify.register(async (app) => {
     }
   });
 
-  app.put('/profile', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.put('/profile', { preHandler: farmerOnly }, async (req: any, reply) => {
     const ProfileUpdateSchema = z.object({
       fullName: z.string().min(1).max(200).optional(),
       phone: z.string().max(15).optional(),
@@ -380,7 +386,7 @@ await fastify.register(async (app) => {
 
   // ─ Real Stats Endpoint (BUG-028 fix) ──────────────────────
 
-  app.get('/stats', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.get('/stats', { preHandler: farmerOnly }, async (req: any, reply) => {
     const profile = await prisma.farmerProfile.findUnique({ where: { userId: req.user.sub } });
     return reply.send({
       success: true,
@@ -399,7 +405,7 @@ await fastify.register(async (app) => {
 
   app.post(
     '/documents/aadhaar',
-    { preHandler: [(fastify as any).authenticate] },
+    { preHandler: farmerOnly },
     async (req: any, reply) => {
       const file = await req.file();
       if (!file) return reply.status(400).send({ success: false, error: 'No file uploaded' });
@@ -478,7 +484,7 @@ await fastify.register(async (app) => {
 
   app.post(
     '/documents/rtc',
-    { preHandler: [(fastify as any).authenticate] },
+    { preHandler: farmerOnly },
     async (req: any, reply) => {
       const file = await req.file();
       if (!file) return reply.status(400).send({ success: false, error: 'No file uploaded' });
@@ -505,15 +511,9 @@ await fastify.register(async (app) => {
         const own = ocrResult.ownership ?? {};
 
         // Parse totalExtentRaw (e.g. "2.5 acres" or "1.012 Ha") to numeric acres
-        let totalExtentAcres: number | undefined;
-        const rawExtent = land.total_extent ?? '';
-        const numMatch = String(rawExtent).match(/([\d.]+)/);
-        if (numMatch) {
-          const num = parseFloat(numMatch[1]);
-          totalExtentAcres = String(rawExtent).toLowerCase().includes('ha')
-            ? parseFloat((num * 2.471).toFixed(3))  // hectares → acres
-            : parseFloat(num.toFixed(3));
-        }
+        // Same parser as the Bhoomi path: understands "2 Acre 10 Gunta", "2-10-0", "1.012 Ha"
+        const rawExtent = String(land.total_extent ?? '');
+        const totalExtentAcres: number | undefined = rawExtent ? parseExtentToAcres(rawExtent) || undefined : undefined;
 
         updateData = {
           ...updateData,
@@ -563,7 +563,7 @@ await fastify.register(async (app) => {
   );
 
   // ── Upload Land Sketch (Hand-drawn / Map Scan) ───────────────
-  app.post('/documents/sketch', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.post('/documents/sketch', { preHandler: farmerOnly }, async (req: any, reply) => {
     try {
       const file = await req.file();
       if (!file) return reply.status(400).send({ success: false, error: 'File is required' });
@@ -628,7 +628,7 @@ await fastify.register(async (app) => {
   });
 
   // ── Save Land Boundary (GeoJSON Polygon) ────────────────────
-  app.post('/land/boundary', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.post('/land/boundary', { preHandler: farmerOnly }, async (req: any, reply) => {
     try {
       const BoundarySchema = z.object({
         boundary: z.any().refine((b) => b != null && JSON.stringify(b).length < 200_000, 'Invalid boundary'),
@@ -651,7 +651,7 @@ await fastify.register(async (app) => {
 
   // ─ Submit KYC ─────────────────────────────────────────────
 
-  app.post('/kyc/submit', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.post('/kyc/submit', { preHandler: farmerOnly }, async (req: any, reply) => {
     const profile = await prisma.farmerProfile.findUnique({ where: { userId: req.user.sub } });
     if (!profile) return reply.status(404).send({ success: false, error: 'Profile not found' });
 
@@ -757,7 +757,7 @@ await fastify.register(async (app) => {
 
   // ─ Land Integration ───────────────────────────────────────
 
-  app.post('/land/ready-to-integrate', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.post('/land/ready-to-integrate', { preHandler: farmerOnly }, async (req: any, reply) => {
     const { ready } = req.body || {};
     const profile = await prisma.farmerProfile.findUnique({ where: { userId: req.user.sub } });
     if (!profile) return reply.status(404).send({ success: false, error: 'Profile not found' });
@@ -782,7 +782,7 @@ await fastify.register(async (app) => {
   });
 
   // Find other eligible farmers for integration
-  app.get('/land/eligible-partners', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.get('/land/eligible-partners', { preHandler: farmerOnly }, async (req: any, reply) => {
     const profile = await prisma.farmerProfile.findUnique({ where: { userId: req.user.sub } });
     if (!profile) return reply.status(404).send({ success: false, error: 'Profile not found' });
     
@@ -858,7 +858,7 @@ await fastify.register(async (app) => {
 
   // ─ Schemes Matching ───────────────────────────────────────
 
-  app.get('/schemes/eligible', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.get('/schemes/eligible', { preHandler: farmerOnly }, async (req: any, reply) => {
     const profile = await prisma.farmerProfile.findUnique({ where: { userId: req.user.sub } });
     if (!profile) return reply.status(404).send({ success: false, error: 'Profile not found' });
 
@@ -905,7 +905,7 @@ await fastify.register(async (app) => {
 
   // ─ Bhoomi Digital Land Integration ───────────────────────────
 
-  app.post('/land/fetch-bhoomi', { preHandler: [(fastify as any).authenticate] }, async (req: any, reply) => {
+  app.post('/land/fetch-bhoomi', { preHandler: farmerOnly }, async (req: any, reply) => {
     const { district, taluk, hobli, village, surveyNumber, hissaNumber } = req.body ?? {};
 
     if (!district || !taluk || !hobli || !village || !surveyNumber) {

@@ -10,6 +10,15 @@ from fastapi import APIRouter, UploadFile, File, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 import logging, io, os, json, tempfile, re, math
+
+# Google Vision needs a card on file, so it's optional: only used when a real
+# service-account key file exists; otherwise OCR runs on free Tesseract.
+def _vision_configured() -> bool:
+    path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+    return bool(path) and os.path.isfile(path) and os.path.getsize(path) > 0
+
+# Groq retires models over time; override with GROQ_MODEL without a code change
+GROQ_MODEL = os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b"
 import cv2
 import numpy as np
 
@@ -20,8 +29,10 @@ logger = logging.getLogger("ocr-service")
 try:
     from google.cloud import vision
     GCP_VISION_AVAILABLE = True
+    VISION_CONFIGURED = _vision_configured()
 except ImportError:
     GCP_VISION_AVAILABLE = False
+    VISION_CONFIGURED = False
     logger.warning("google-cloud-vision not installed — falling back to Tesseract")
 
 # Groq Llama 3 for AI-powered field extraction
@@ -133,9 +144,13 @@ def extract_text_from_file(content: bytes, content_type: str) -> str:
         img.save(img_bytes, format='PNG')
         img_bytes = img_bytes.getvalue()
 
-        if GCP_VISION_AVAILABLE and os.getenv("GOOGLE_APPLICATION_CREDENTIALS"):
-            text = extract_text_with_vision_ai(img_bytes)
-        else:
+        text = None
+        if VISION_CONFIGURED:
+            try:
+                text = extract_text_with_vision_ai(img_bytes)
+            except Exception as e:  # quota, bad key, network: fall back, don't fail the upload
+                logger.warning("Google Vision failed (%s) — using Tesseract", e)
+        if not text:
             text = extract_text_with_tesseract(img)
 
         all_text.append(text)
@@ -180,9 +195,9 @@ OCR Text:
 {raw_text[:8000]}"""
 
     try:
-        print(f"[OCR-RTC] Raw Text Sample: {raw_text[:200]}...")
+        logger.info("[OCR-RTC] extracting fields from %d chars of OCR text", len(raw_text))
         completion = groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=GROQ_MODEL,
             messages=[
                 {"role": "system", "content": "You output only valid JSON. No markdown, no prefixes."},
                 {"role": "user", "content": prompt}
@@ -191,7 +206,6 @@ OCR Text:
             response_format={"type": "json_object"}
         )
         text = completion.choices[0].message.content.strip()
-        print(f"[OCR-RTC] LLM Response: {text}")
         return json.loads(text)
     except Exception as e:
         logger.error(f"Groq RTC extraction failed: {e}")
@@ -221,7 +235,7 @@ OCR Text:
 
     try:
         completion = groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=GROQ_MODEL,
             messages=[
                 {"role": "system", "content": "You output only valid JSON. No markdown."},
                 {"role": "user", "content": prompt}
@@ -285,7 +299,7 @@ OCR Snippet:
 {raw_text}"""
     try:
         completion = groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model=GROQ_MODEL,
             messages=[
                 {"role": "system", "content": "You are a specialized document parser. Output only valid JSON."},
                 {"role": "user", "content": prompt}
@@ -332,6 +346,14 @@ async def extract_rtc(file: UploadFile = File(...)):
 
         # AI-powered extraction (BUG-019 fix), with a light regex fallback
         fields = await asyncio.to_thread(extract_rtc_fields_with_ai, raw_text) or {}
+        # Survey numbers go on-chain: keep only the "101/2"-style token. The LLM
+        # sometimes returns the whole OCR line ("101/2 1558 No: 1" when Tesseract
+        # misreads "Hissa").
+        for key in ("survey_number", "hissa_number"):
+            v = fields.get(key)
+            if v is not None:
+                m = re.search(r"[0-9]+(?:\s*/\s*[0-9A-Za-z*]+)*", str(v))
+                fields[key] = re.sub(r"\s+", "", m.group(0)) if m else None
         if not fields.get("survey_number"):
             m = re.search(r"(?:Survey\s*(?:No|Number)\.?|ಸರ್ವೆ\s*ನಂ(?:ಬರ್)?\.?)\s*[:\-]?\s*([0-9]+(?:/[0-9A-Za-z*]+)?)", raw_text, re.I)
             if m:

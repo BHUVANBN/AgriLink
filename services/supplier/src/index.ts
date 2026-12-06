@@ -9,7 +9,7 @@ import FastifyCookie from '@fastify/cookie';
 import { makeAuthMiddleware, requireRole } from '@agrilink/auth-middleware';
 import { PrismaClient } from '../prisma/client/index.js';
 import { Kafka } from 'kafkajs';
-import { createOutbox, registerMetrics, superviseConsumer } from '@agrilink/platform';
+import { createOutbox, registerMetrics, superviseConsumer, databaseUrl } from '@agrilink/platform';
 import { Redis } from 'ioredis';
 import { z } from 'zod';
 import FastifySwagger from '@fastify/swagger';
@@ -37,7 +37,7 @@ const fastify = Fastify({
 const prisma = new PrismaClient({
   datasources: {
     db: {
-      url: process.env.DATABASE_URL_SUPPLIER
+      url: databaseUrl(process.env.DATABASE_URL_SUPPLIER)
     }
   }
 });
@@ -221,9 +221,14 @@ await fastify.register(async (app) => {
   // Health
   app.get('/health', async () => ({ status: 'ok', service: 'supplier' }));
 
+  // Supplier-management routes are for suppliers only. Without this a farmer
+  // could call /kyc/submit, get a supplier profile created and be queued for
+  // supplier approval. (/:userId/kyc has its own admin-or-self check.)
+  const supplierOnly = [fastify.authenticate, requireRole('supplier')];
+
   // ─ Profile ────────────────────────────────────────────────
 
-  app.get('/profile', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.get('/profile', { preHandler: supplierOnly }, async (req: any, reply) => {
     const supplier = await prisma.supplier.findUnique({
       where: { userId: req.user.sub },
     });
@@ -233,7 +238,7 @@ await fastify.register(async (app) => {
     });
   });
 
-  app.put('/profile', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.put('/profile', { preHandler: supplierOnly }, async (req: any, reply) => {
     const ProfileUpdateSchema = z.object({
       companyName: z.string().min(1).max(200).optional(),
       phone: z.string().max(15).optional(),
@@ -262,7 +267,7 @@ await fastify.register(async (app) => {
   // ─ KYC ────────────────────────────────────────────────────
 
   // BUG-009 fix: KYC must be submitted explicitly; never auto-approved
-  app.post('/kyc/submit', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.post('/kyc/submit', { preHandler: supplierOnly }, async (req: any, reply) => {
     const result = KycSubmitSchema.safeParse(req.body);
     if (!result.success) {
       return reply.status(400).send({ success: false, error: result.error.flatten() });
@@ -486,7 +491,7 @@ await fastify.register(async (app) => {
 
   // ─ Products ───────────────────────────────────────────────
 
-  app.get('/products', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.get('/products', { preHandler: supplierOnly }, async (req: any, reply) => {
     const { page = 1, limit = 20, status, category } = req.query as any;
     const supplier = await prisma.supplier.findUnique({ where: { userId: req.user.sub } });
     if (!supplier) return reply.status(404).send({ success: false, error: 'Profile not found' });
@@ -519,7 +524,7 @@ await fastify.register(async (app) => {
     });
   });
 
-  app.post('/products', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.post('/products', { preHandler: supplierOnly }, async (req: any, reply) => {
     const result = CreateProductSchema.safeParse(req.body);
     if (!result.success) {
       return reply.status(400).send({ success: false, error: result.error.flatten() });
@@ -578,7 +583,7 @@ await fastify.register(async (app) => {
 
   // ─ Bulk import (CSV parsed in the browser, validated here per row) ──
   // Creates products as drafts so the supplier can review before going live.
-  app.post('/products/bulk', { preHandler: [fastify.authenticate], config: { rateLimit: { max: 5, timeWindow: '1m' } } }, async (req: any, reply) => {
+  app.post('/products/bulk', { preHandler: supplierOnly, config: { rateLimit: { max: 5, timeWindow: '1m' } } }, async (req: any, reply) => {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
     if (!rows || rows.length === 0) return reply.status(400).send({ success: false, error: 'No rows to import' });
     if (rows.length > 500) return reply.status(400).send({ success: false, error: 'Maximum 500 rows per import' });
@@ -648,7 +653,7 @@ await fastify.register(async (app) => {
     return reply.send({ success: true, data: { processed: rows.length, created: created.length, errors, products: created } });
   });
 
-  app.patch('/products/:id', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.patch('/products/:id', { preHandler: supplierOnly }, async (req: any, reply) => {
     const { id } = req.params;
     const result = UpdateProductSchema.safeParse(req.body);
     if (!result.success) return reply.status(400).send({ success: false, error: result.error.flatten() });
@@ -693,7 +698,7 @@ await fastify.register(async (app) => {
   });
 
   // Owner view of a single product, any status (drafts included)
-  app.get('/products/:id', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.get('/products/:id', { preHandler: supplierOnly }, async (req: any, reply) => {
     const supplier = await prisma.supplier.findUnique({ where: { userId: req.user.sub } });
     if (!supplier) return reply.status(404).send({ success: false, error: 'Profile not found' });
     const product = await prisma.product.findFirst({ where: { id: req.params.id, supplierId: supplier.id } });
@@ -702,7 +707,7 @@ await fastify.register(async (app) => {
   });
 
   // ─ Inventory audit log ─────────────────────────────────────
-  app.get('/inventory/logs', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.get('/inventory/logs', { preHandler: supplierOnly }, async (req: any, reply) => {
     const supplier = await prisma.supplier.findUnique({ where: { userId: req.user.sub } });
     if (!supplier) return reply.status(404).send({ success: false, error: 'Profile not found' });
     const { productId, limit = 100 } = req.query as { productId?: string; limit?: string | number };
@@ -715,7 +720,7 @@ await fastify.register(async (app) => {
     return reply.send({ success: true, data: logs });
   });
 
-  app.delete('/products/:id', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.delete('/products/:id', { preHandler: supplierOnly }, async (req: any, reply) => {
     const { id } = req.params as { id: string };
     const supplier = await prisma.supplier.findUnique({ where: { userId: req.user.sub } });
     if (!supplier) return reply.status(404).send({ success: false, error: 'Profile not found' });
@@ -730,7 +735,7 @@ await fastify.register(async (app) => {
 
   // ─ Image Upload ───────────────────────────────────────────
 
-  app.post('/products/:id/images', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.post('/products/:id/images', { preHandler: supplierOnly }, async (req: any, reply) => {
     const { id } = req.params;
     const supplier = await prisma.supplier.findUnique({ where: { userId: req.user.sub } });
     if (!supplier) return reply.status(404).send({ success: false, error: 'Profile not found' });
@@ -767,7 +772,7 @@ await fastify.register(async (app) => {
     return reply.send({ success: true, data: { url: uploadResult.secure_url, images: newImages } });
   });
 
-  app.delete('/products/:id/images', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.delete('/products/:id/images', { preHandler: supplierOnly }, async (req: any, reply) => {
     const { id } = req.params;
     const { imageUrl } = req.body as { imageUrl: string };
     
@@ -795,7 +800,7 @@ await fastify.register(async (app) => {
 
   // ─ Analytics & Stats ─────────────────────────────────────────
 
-  app.get('/stats', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.get('/stats', { preHandler: supplierOnly }, async (req: any, reply) => {
     const supplier = await prisma.supplier.findUnique({ where: { userId: req.user.sub } });
     if (!supplier) return reply.status(404).send({ success: false, error: 'Profile not found' });
 
@@ -840,7 +845,7 @@ await fastify.register(async (app) => {
 
   // ─ Orders ─────────────────────────────────────────────────
 
-  app.get('/orders', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.get('/orders', { preHandler: supplierOnly }, async (req: any, reply) => {
     const supplier = await prisma.supplier.findUnique({ where: { userId: req.user.sub } });
     if (!supplier) return reply.status(404).send({ success: false, error: 'Profile not found' });
 
@@ -852,7 +857,7 @@ await fastify.register(async (app) => {
     return reply.send({ success: true, data: orders });
   });
 
-  app.patch('/orders/:id', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.patch('/orders/:id', { preHandler: supplierOnly }, async (req: any, reply) => {
     const { id } = req.params;
     const parsedStatus = z.object({
       orderStatus: z.enum(['CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'RETURNED']),
@@ -914,7 +919,7 @@ await fastify.register(async (app) => {
   // Allows suppliers to upload documents (business cert, trade license, etc.) to Cloudinary
   // and get back a URL to pass to POST /kyc/submit
 
-  app.post('/documents/upload', { preHandler: [fastify.authenticate] }, async (req: any, reply) => {
+  app.post('/documents/upload', { preHandler: supplierOnly }, async (req: any, reply) => {
     const file = await req.file();
     if (!file) return reply.status(400).send({ success: false, error: 'No file uploaded' });
 

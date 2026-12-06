@@ -15,9 +15,12 @@ export default function FarmerSettingsPage() {
   const { isLoading: authLoading } = useRequireAuth('farmer');
   const { data: profile, mutate, isLoading: profileLoading } = useSWR(`${API}/farmer/profile`, fetcher);
   
-  if (authLoading || profileLoading) return <div className="min-h-screen bg-brand-bg flex items-center justify-center"><div className="w-12 h-12 border-4 border-brand-green/20 border-t-brand-green rounded-full animate-spin" /></div>;
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<any>({});
+
+  // Hooks above, early return below: returning before useState crashed the
+  // page ("Rendered more hooks than during the previous render") once data loaded
+  if (authLoading || profileLoading) return <div className="min-h-screen bg-brand-bg flex items-center justify-center"><div className="w-12 h-12 border-4 border-brand-green/20 border-t-brand-green rounded-full animate-spin" /></div>;
 
   const merged = { ...profile, ...form };
 

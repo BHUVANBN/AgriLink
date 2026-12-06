@@ -39,7 +39,9 @@ export default function ProductDetailPage() {
    const id = params?.id as string;
 
    const { data, isLoading, error } = useSWR(`${API}/marketplace/products/${id}`, fetcher);
-   const { data: cartData, mutate: mutateCart } = useSWR(`${API}/marketplace/cart`, fetcher);
+   const { data: authRes } = useSWR(`${API}/auth/me`, fetcher);
+   // Only signed-in farmers have a cart; skip the request (and its 401) for visitors
+   const { data: cartData, mutate: mutateCart } = useSWR(authRes?.data?.role === 'farmer' ? `${API}/marketplace/cart` : null, fetcher);
 
    const [imageIdx, setImageIdx] = useState(0);
    const [adding, setAdding] = useState(false);

@@ -148,7 +148,8 @@ function MarketplaceContent() {
   params.set('limit', '12');
 
   const { data: authRes } = useSWR(`${API}/auth/me`, fetcher);
-  const { data: cartData, mutate: mutateCart } = useSWR(`${API}/marketplace/cart`, fetcher);
+  // Only signed-in farmers have a cart; skip the request (and its 401) for visitors
+  const { data: cartData, mutate: mutateCart } = useSWR(authRes?.data?.role === 'farmer' ? `${API}/marketplace/cart` : null, fetcher);
   const cartCount = cartData?.data?.length ?? 0;
 
   const { data, isLoading } = useSWR(`${API}/marketplace/products?${params}`, fetcher);

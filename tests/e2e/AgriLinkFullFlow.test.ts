@@ -7,7 +7,7 @@ const FARMER_URL = 'http://localhost:4002';
 const SUPPLIER_URL = 'http://localhost:4003';
 const MARKETPLACE_URL = 'http://localhost:4004';
 const NOTIFICATION_URL = 'http://localhost:4005';
-const ML_URL = 'http://localhost:8000';
+const ML_URL = 'http://localhost:4006';
 
 describe('AgriLink v2 - Complete End-to-End Integration Tests 🌾', () => {
   let farmerToken: string;
@@ -25,16 +25,19 @@ describe('AgriLink v2 - Complete End-to-End Integration Tests 🌾', () => {
 
       expect(res.status).toBe(201);
       expect(res.data.success).toBe(true);
-      expect(res.data.data).toHaveProperty('id');
-      farmerId = res.data.data.id;
+      expect(res.data.data).toHaveProperty('userId');
+      farmerId = res.data.data.userId;
     });
 
     it('should verify OTP and login', async () => {
       // Manual OTP verification (Dev mode assumes 123456 or similar if configured)
+      // A verified farmer account: E2E_FARMER_EMAIL / E2E_FARMER_PASSWORD.
+      // Without it the logged-in checks below are skipped.
       const loginRes = await axios.post(`${AUTH_URL}/auth/login`, {
-        email: `test-farmer@agrilink.app`, // Use stable test account if possible, else register one
-        password: 'Password123!',
+        email: process.env.E2E_FARMER_EMAIL ?? 'test-farmer@agrilink.app',
+        password: process.env.E2E_FARMER_PASSWORD ?? 'Password123!',
       }).catch(err => err.response);
+      if (process.env.E2E_FARMER_EMAIL) expect(loginRes.status).toBe(200);
 
       // Note: In real CI, we'd mock the OTP table or use a bypass
       if (loginRes.status === 200) {
@@ -57,21 +60,34 @@ describe('AgriLink v2 - Complete End-to-End Integration Tests 🌾', () => {
 
   describe('Flow 2: Marketplace & Notifications', () => {
     it('should fetch predictive crop prices from ML Service', async () => {
-       const res = await axios.get(`${ML_URL}/ml/crop-prices/paddy`).catch(err => err.response);
+       if (!farmerToken) return; // price forecasts need a logged-in farmer
+       // market_id 0 = district-level series (see import_agmarknet_to_postgres.py)
+       const res = await axios.post(`${ML_URL}/ml/predict/crop-price`, {
+         cropName: 'test', commodity_id: '118', market_id: '0', forecastMonths: 3,
+       }, {
+         headers: { Authorization: `Bearer ${farmerToken}` }
+       }).catch(err => err.response);
        expect(res.status).toBe(200);
-       expect(res.data).toHaveProperty('predicted_price');
+       expect(res.data.success).toBe(true);
+       expect(res.data.forecast.length).toBe(3);
     });
 
     it('should add a item to cart in Marketplace Service', async () => {
        if (!farmerToken) return;
+       const auth = { headers: { Authorization: `Bearer ${farmerToken}` } };
+       // Use a real catalogue product; with an empty catalogue, check the 404 path
+       const list = await axios.get(`${MARKETPLACE_URL}/marketplace/products?limit=1`);
+       const product = list.data?.data?.items?.[0];
        const res = await axios.post(`${MARKETPLACE_URL}/marketplace/cart`, {
-         productId: 'seed-poly-x1',
-         quantity: 5
-       }, {
-         headers: { Authorization: `Bearer ${farmerToken}` }
-       }).catch(err => err.response);
+         productId: product?.id ?? 'no-such-product',
+         quantity: 1,
+       }, auth).catch(err => err.response);
 
-       expect(res.status).toBe(200);
+       if (!product) {
+         expect(res.status).toBe(404);
+         return;
+       }
+       expect([200, 201]).toContain(res.status);
        expect(res.data.success).toBe(true);
     });
 
@@ -85,11 +101,17 @@ describe('AgriLink v2 - Complete End-to-End Integration Tests 🌾', () => {
   describe('Flow 3: Security & Role Validation', () => {
     it('should deny a farmer access to Supplier management routes', async () => {
        if (!farmerToken) return;
-       const res = await axios.post(`${SUPPLIER_URL}/supplier/inventory`, {}, {
-         headers: { Authorization: `Bearer ${farmerToken}` }
-       }).catch(err => err.response);
-
-       expect(res.status).toBe(403); // Forbidden
+       const auth = { headers: { Authorization: `Bearer ${farmerToken}` } };
+       for (const [method, path] of [
+         ['post', '/supplier/products'],
+         ['post', '/supplier/kyc/submit'], // must not create a supplier profile for a farmer
+         ['get', '/supplier/profile'],
+       ] as const) {
+         const res = method === 'get'
+           ? await axios.get(`${SUPPLIER_URL}${path}`, auth).catch(err => err.response)
+           : await axios.post(`${SUPPLIER_URL}${path}`, {}, auth).catch(err => err.response);
+         expect(res.status, `${method.toUpperCase()} ${path}`).toBe(403);
+       }
     });
   });
 });
