@@ -8,6 +8,23 @@ A platform for Karnataka farmers and agri-input suppliers:
 
 Everything runs on **free tiers or self-hosted open-source software** — no paid services required.
 
+## 🎬 Demo
+
+A 10-minute narrated walkthrough of every feature, using demo farmers, suppliers and an admin in Mysuru district:
+
+https://github.com/user-attachments/assets/dd50ac32-7ff8-4d3f-9237-251dbbe1f4c5
+
+| Chapter | What you'll see |
+|---|---|
+| 1. Farmer onboarding | Registration with email OTP; Aadhaar + RTC upload, OCR extraction and automatic KYC approval |
+| 2. Farm intelligence | Dashboard, satellite land map, crop price history and forecast, weather advice, matched government schemes |
+| 3. Input marketplace | Browsing, asking a supplier, Razorpay checkout (test mode), group buying, orders and messages |
+| 4. Land integration | A land-pooling agreement proposed and counter-signed, recorded on Polygon Amoy with the document on IPFS |
+| 5. Supplier workspace | Dashboard and analytics, adding and publishing a product, order fulfilment, inventory log, replies, group deals |
+| 6. Admin console | KYC review (auto-match vs manual review), users, orders, payments, moderation, schemes, broadcasts, audit trail |
+
+All people, farms and businesses in the demo are fictional, and the identity and land documents shown are marked SPECIMEN. The recording scripts and the demo seed live in [`scripts/demo/`](scripts/demo/).
+
 ---
 
 ## Architecture
@@ -194,6 +211,35 @@ services/blockchain         Hardhat contract + relayer service (viem, Pinata)
 services/ml_service         FastAPI: OCR, Bhoomi scraper, schemes, forecasting
 infrastructure/             docker-compose, Nginx gateway, Caddy, Dockerfiles
 ```
+
+## Image credits
+
+Product photos in the demo data come from [Wikimedia Commons](https://commons.wikimedia.org/) and are used under their Creative Commons licences:
+
+| Photo | Author | Licence |
+|---|---|---|
+| [Food grain finger millet.jpg](https://commons.wikimedia.org/wiki/File:Food_grain_finger_millet.jpg) | Sengai Podhuvan | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| [Ponni paddy seed.JPG](https://commons.wikimedia.org/wiki/File:Ponni_paddy_seed.JPG) | Vijayakumarblathur | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| [Groundnut Seed.jpg](https://commons.wikimedia.org/wiki/File:Groundnut_Seed.jpg) | Iwai-Dialax | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
+| [Tomato plant 2026 G3.jpg](https://commons.wikimedia.org/wiki/File:Tomato_plant_2026_G3.jpg) | George Chernilevsky | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
+| [Banana sapling.jpg](https://commons.wikimedia.org/wiki/File:Banana_sapling.jpg) | USHA A | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Amit Yadav Sugarcane F1000009.jpg](https://commons.wikimedia.org/wiki/File:Amit_Yadav_Sugarcane_F1000009.jpg) | Amityadav8 | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) |
+| [An organic Manure (Vermi Compost).JPG](https://commons.wikimedia.org/wiki/File:An_organic_Manure_(Vermi_Compost).JPG) | Thamizhpparithi Maari | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| [Sacks Of Organic Manure Ready for Agricultural Use.jpg](https://commons.wikimedia.org/wiki/File:Sacks_Of_Organic_Manure_Ready_for_Agricultural_Use.jpg) | Ini-Idara David | [CC0](http://creativecommons.org/publicdomain/zero/1.0/deed.en) |
+| [Knapsack sprayer.jpg](https://commons.wikimedia.org/wiki/File:Knapsack_sprayer.jpg) | Safapalanadan94 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Sickle - কাস্তে - DSC00437.jpg](https://commons.wikimedia.org/wiki/File:Sickle_-_%E0%A6%95%E0%A6%BE%E0%A6%B8%E0%A7%8D%E0%A6%A4%E0%A7%87_-_DSC00437.jpg) | ROCKY | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Pruning Shears.jpg](https://commons.wikimedia.org/wiki/File:Pruning_Shears.jpg) | Joe Wise | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| [Draw hoe and Dutch hoe.jpg](https://commons.wikimedia.org/wiki/File:Draw_hoe_and_Dutch_hoe.jpg) | Batternut | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Power tiller or cultivator.jpg](https://commons.wikimedia.org/wiki/File:Power_tiller_or_cultivator.jpg) | சு.பத்மா | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Drip irrigation (Armenia).jpg](https://commons.wikimedia.org/wiki/File:Drip_irrigation_(Armenia).jpg) | Վոլոդյա Ստեփանյան | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Water pumps lifting water from an open well in Raichur, Karnataka, India.jpg](https://commons.wikimedia.org/wiki/File:Water_pumps_lifting_water_from_an_open_well_in_Raichur,_Karnataka,_India.jpg) | WELL Labs | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Agricultural shade net.jpg](https://commons.wikimedia.org/wiki/File:Agricultural_shade_net.jpg) | Sandhiya Rangasami | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
+| [Bush-based animal feed pellets.jpg](https://commons.wikimedia.org/wiki/File:Bush-based_animal_feed_pellets.jpg) | GIZ Bush Control and Biomass Utilisation Project | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Azadirachta indica, leaves & fruits.JPG](https://commons.wikimedia.org/wiki/File:Azadirachta_indica,_leaves_%26_fruits.JPG) | Kevinsooryan | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| [Jute sacks.jpg](https://commons.wikimedia.org/wiki/File:Jute_sacks.jpg) | Jemir Shamir | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Ripening rice plants in paddy field, Indonesia.jpg](https://commons.wikimedia.org/wiki/File:Ripening_rice_plants_in_paddy_field,_Indonesia.jpg) | Undeka 11 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Solar Trap.jpg](https://commons.wikimedia.org/wiki/File:Solar_Trap.jpg) | MGK Solar Trap | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| [Chaff Cutter.jpg](https://commons.wikimedia.org/wiki/File:Chaff_Cutter.jpg) | Komal Sambhudas | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
 
 ## License
 
