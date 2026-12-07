@@ -1,4 +1,4 @@
-# 🌾 AgriLink
+# AgriLink
 
 A platform for Karnataka farmers and agri-input suppliers:
 
