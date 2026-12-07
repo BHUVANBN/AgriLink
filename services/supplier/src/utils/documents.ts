@@ -35,6 +35,9 @@ export function presentProfile<T extends Record<string, any> | null>(profile: T)
   if (!profile) return profile;
   const out: Record<string, any> = { ...profile };
   for (const f of DOC_FIELDS) if (f in out) out[f] = signedUrlFor(out[f]);
+  // address is stored as JSON: a plain string after a settings save, but an
+  // object ({ text } on sign-up, or street/city/... parts). Clients get text.
+  if (out.address && typeof out.address === 'object') out.address = addressText(out.address);
   return out as T;
 }
 
@@ -51,4 +54,11 @@ export function uploadPrivate(buffer: Buffer, folder: string, filename: string) 
       (err, result) => (err || !result ? reject(err ?? new Error('upload failed')) : resolve(result as any)),
     ).end(buffer);
   });
+}
+
+export function addressText(a: Record<string, any>): string {
+  if (typeof a.text === 'string') return a.text;
+  return [a.street ?? a.line1 ?? a.addressLine, a.area, a.city, a.district, a.state, a.pincode]
+    .filter((v, i, arr) => v && arr.indexOf(v) === i)
+    .join(', ');
 }
