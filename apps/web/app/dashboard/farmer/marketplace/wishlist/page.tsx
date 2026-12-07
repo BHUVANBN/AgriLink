@@ -7,6 +7,7 @@ import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { removeFromWishlist } from '@/lib/marketplace/wishlist';
 import { addToCart } from '@/lib/marketplace/cart';
+import { inr } from '@/lib/marketplace/format';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080';
 const fetcher = (url: string) => fetch(url, { credentials: 'include' }).then(r => r.json()).then(d => d.data);
@@ -109,7 +110,7 @@ export default function WishlistPage() {
                   </div>
 
                   <div className="flex items-baseline gap-1 mb-8">
-                    <span className="text-2xl font-black text-slate-900">₹{item.snapshot.price}</span>
+                    <span className="text-2xl font-black text-slate-900">{inr(item.snapshot.price)}</span>
                     <span className="text-[10px] font-bold text-slate-400 uppercase">/{item.snapshot.unit || 'unit'}</span>
                   </div>
 

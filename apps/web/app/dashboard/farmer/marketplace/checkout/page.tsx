@@ -256,7 +256,7 @@ export default function CheckoutPage() {
                   <div className="flex-1 min-w-0">
                     <h4 className="text-sm font-bold text-text-dark truncate">{item.snapshot.name}</h4>
                     <p className="text-[10px] text-text-muted font-black uppercase tracking-widest">Qty: {item.quantity}</p>
-                    <p className="text-sm font-bold text-brand-green">₹{(item.snapshot.price * item.quantity) / 100}</p>
+                    <p className="text-sm font-bold text-brand-green">{inr(item.snapshot.price * item.quantity)}</p>
                   </div>
                 </div>
               ))}

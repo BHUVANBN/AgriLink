@@ -1,0 +1,11 @@
+import {client} from './env.mjs';
+const a=await client('auth','DATABASE_URL_AUTH');
+console.log('users by role', await a.user.groupBy({by:['role','kycStatus'],_count:true}));
+const s=await client('supplier','DATABASE_URL_SUPPLIER');
+console.log('suppliers', await s.supplier.findMany({select:{companyName:true,kycStatus:true,email:true}}));
+console.log('products', await s.product.findMany({select:{name:true,status:true,images:true}}));
+const f=await client('farmer','DATABASE_URL_FARMER');
+console.log('farmers', await f.farmerProfile.findMany({select:{nameEnglish:true,district:true,kycStatus:true}}));
+const m=await client('marketplace','DATABASE_URL_MARKETPLACE');
+console.log('orders',await m.order.count(),'reviews',await m.review.count(),'deals',await m.communityDeal.count(),'inq',await m.inquiry.count());
+for (const c of [a,s,f,m]) await c.$disconnect();

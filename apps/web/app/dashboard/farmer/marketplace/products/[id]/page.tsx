@@ -83,7 +83,7 @@ export default function ProductDetailPage() {
           </div>
           <div className="grid grid-cols-4 gap-4">
             {product.images?.map((img: string, idx: number) => (
-              <div key={idx} className="aspect-square bg-white rounded-2xl border border-[#eae6de] overflow-hidden cursor-pointer hover:border-brand-green transition-all">
+              <div key={idx} className="aspect-square relative bg-white rounded-2xl border border-[#eae6de] overflow-hidden cursor-pointer hover:border-brand-green transition-all">
                 <Image src={img} alt={`${product.name} ${idx}`} fill className="object-cover" />
               </div>
             ))}

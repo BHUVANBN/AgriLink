@@ -231,6 +231,10 @@ async function dispatch(
   eventData: any
 ): Promise<void> {
   const { email, phone, channels } = eventData;
+  // An explicitly empty channel list means "record only, deliver nowhere"
+  // (e.g. the login audit event); without this every login became a blank
+  // "AgriLink update" in-app notification.
+  if (Array.isArray(channels) && channels.length === 0) return;
   // Order events identify the recipient as farmerId rather than userId
   const userId = eventData.userId ?? eventData.farmerId;
 

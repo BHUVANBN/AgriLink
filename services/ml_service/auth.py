@@ -1,4 +1,6 @@
-from fastapi import Header, HTTPException, Depends
+from typing import Optional
+
+from fastapi import Header, HTTPException, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
 import os
@@ -41,17 +43,23 @@ async def _check_revocation(payload: dict) -> None:
     if tv is not None and int(tv) != int(payload.get("tokenVersion") or 0):
         raise HTTPException(status_code=401, detail="Session has been revoked")
 
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
+ACCESS_COOKIE = "agrilink_access"  # same HttpOnly cookie the Node services read
 
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+
+async def get_current_user(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
     """
-    Verifies the JWT token from the Authorization header.
-    Shared secret with Node.js services.
+    Verifies the JWT from the HttpOnly session cookie or the Authorization
+    header (same order as @agrilink/auth-middleware). Shared secret with the
+    Node.js services. Browsers only send the cookie, so without it every
+    call from the web app (e.g. Crop Prices) was rejected with 403.
     """
     if not JWT_SECRET:
         raise HTTPException(status_code=500, detail="JWT_ACCESS_SECRET not configured")
 
-    token = credentials.credentials
+    token = request.cookies.get(ACCESS_COOKIE) or (credentials.credentials if credentials else None)
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[ALGORITHM])
         if payload.get("type") == "refresh":

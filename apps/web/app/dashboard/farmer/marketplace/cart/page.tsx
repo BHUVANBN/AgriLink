@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ShoppingCart, Trash2, Plus, Minus, ArrowRight, ArrowLeft, Package, ShieldCheck } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getCart, updateCartItem, removeFromCart, CartItem } from '@/lib/marketplace/cart';
+import { inr } from '@/lib/marketplace/format';
 import { useCheckoutQuote } from '@/lib/marketplace/quote';
 import CheckoutSummary from '@/components/CheckoutSummary';
 
@@ -136,7 +137,7 @@ export default function CartPage() {
 
                       <div className="text-right">
                         <p className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-1">Subtotal</p>
-                        <p className="text-lg font-bold text-text-dark">₹{(item.snapshot.price * item.quantity) / 100}</p>
+                        <p className="text-lg font-bold text-text-dark">{inr(item.snapshot.price * item.quantity)}</p>
                       </div>
                     </div>
                   </div>
